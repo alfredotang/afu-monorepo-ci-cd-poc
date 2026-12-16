@@ -1,0 +1,45 @@
+# AGENTS.md
+
+Single source of rules for every coding agent in this repo. `CLAUDE.md` only imports it
+(`@AGENTS.md`); edit this file, never restate a rule in `CLAUDE.md`.
+
+## Project
+
+POC of a trunk-based CI/CD flow for an Nx monorepo on GitHub: merge to `main` → staging,
+manual Release with environment approval → prod. Full flow: [docs/ci-cd-flow.md](./docs/ci-cd-flow.md).
+
+The app code is intentionally trivial. The thing under test is the CI: `nx affected`,
+per-app versioning, digest promotion, the approval gate. Do not add frameworks, linters,
+test runners or pre-commit hooks unless asked.
+
+- Package manager: pnpm. Build system: Nx (`@nx/js` for TS import graph). Bundler: esbuild.
+- `apps/user-portal` → `@poc/shared-utils`, `@poc/ui-kit`
+- `apps/supervisor-portal` → `@poc/shared-utils`
+- New cross-project imports go through `tsconfig.base.json` `paths` (`@poc/<name>`), so Nx sees the dependency.
+
+## Commands
+
+```sh
+pnpm install
+pnpm exec nx run-many -t build          # build everything
+pnpm exec nx affected -t build --base=<ref>
+node --test tools/ci/                   # version logic tests
+node tools/ci/release-plan.mjs staging  # dry-run of the next staging plan
+```
+
+## Commits and branches
+
+- Conventional Commits: `feat`, `fix`, `chore`, `docs`, `test`, `ci`, `refactor`; scope = project name when it touches one (`feat(ui-kit): ...`).
+- The commit type **is** the version bump: `feat` → minor, `type!:` / `BREAKING CHANGE` → major, else patch. Pick it deliberately.
+- PRs are squash-merged with the PR title as the commit message, so the PR title must follow the same format.
+- Only `main` is long-lived. Never add `dev` / `staging` / `release` branches.
+
+## CI rules
+
+- Never create, move or delete `<app>/v*` tags by hand; workflows own them. A staging tag is pushed only after its image push succeeds.
+- Version logic lives only in `tools/ci/release-plan.mjs`; change it together with `release-plan.test.mjs`.
+- Prod promotes the locked digest from `prepare`; never rebuild or re-resolve "latest staging" after approval.
+- `environment: production` goes on the job that holds prod permissions, not on a separate empty job.
+- Do not share a concurrency group between staging and release.
+- Workflow security: top-level `permissions: {}` with per-job grants; pass `${{ }}` values through `env:` and read `"$VAR"` in scripts; pin actions to a commit SHA with the version in a comment; no self-hosted runners.
+- Do not trigger deploys from `on: release` — publishing a release is not an approval.
