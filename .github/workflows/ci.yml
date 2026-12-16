@@ -24,7 +24,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --test tools/ci/
+      - run: node --test tools/ci/*.test.mjs
       - name: nx affected build
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

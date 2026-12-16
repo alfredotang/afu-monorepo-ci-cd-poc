@@ -4,7 +4,7 @@
   "packageManager": "pnpm@10.12.1",
   "scripts": {
     "build": "nx run-many -t build",
-    "test:ci": "node --test tools/ci/"
+    "test:ci": "node --test tools/ci/*.test.mjs"
   },
   "devDependencies": {
     "@nx/js": "^24.1.1",
