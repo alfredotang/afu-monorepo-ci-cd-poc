@@ -1,0 +1,16 @@
+{
+  "name": "afu-monorepo-ci-cd-poc",
+  "private": true,
+  "packageManager": "pnpm@10.12.1",
+  "scripts": {
+    "build": "nx run-many -t build",
+    "test:ci": "node --test tools/ci/"
+  },
+  "devDependencies": {
+    "@nx/js": "^24.1.1",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "nx": "^24.1.1",
+    "typescript": "~5.9.0"
+  }
+}
