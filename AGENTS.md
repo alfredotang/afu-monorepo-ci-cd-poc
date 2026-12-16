@@ -23,7 +23,7 @@ test runners or pre-commit hooks unless asked.
 pnpm install
 pnpm exec nx run-many -t build          # build everything
 pnpm exec nx affected -t build --base=<ref>
-node --test tools/ci/                   # version logic tests
+node --test tools/ci/*.test.mjs                   # version logic tests
 node tools/ci/release-plan.mjs staging  # dry-run of the next staging plan
 ```
 
