@@ -7,7 +7,7 @@
 | Rule | This POC | With a team |
 | --- | --- | --- |
 | Require a pull request | on | on |
-| Required approvals | **0** | 1 or more |
+| Required approvals | **0** (playground mode) | 1 or more |
 | Require review from code owners | off | on, with `CODEOWNERS` for `.github/**`, `docker/**` |
 | Require approval of the most recent push | off | on |
 | Allowed merge methods | Squash | Squash (see below) |
@@ -15,10 +15,20 @@
 | Block force pushes / deletion | on | on |
 | Bypass list | empty (admins too) | empty |
 
+### Playground mode
+
+The POC is open for everyone to try. Anyone with write access can:
+
+| Action | Gate |
+| --- | --- |
+| Merge a PR | `quality-check` must pass. No review is needed |
+| Release to prod | None. The `production` environment has no required reviewers, so `promote` runs right after `prepare` |
+
+Still enforced: PRs only into `main`, squash only, no force push, and only CI may create version tags.
+
 ### Why can the author merge their own PR?
 
-Required approvals is 0, because the POC has one maintainer. GitHub never lets the author approve their own PR, so with 1 required approval nobody could merge.
-Today the only gate is CI (`quality-check`). With a team, set approvals to 1 or more. The author then needs someone else to approve.
+Required approvals is 0, so the only gate is CI (`quality-check`). GitHub never lets the author approve their own PR. With a team, set approvals to 1 or more, and the author then needs someone else to approve.
 
 ## Merge methods
 
