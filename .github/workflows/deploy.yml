@@ -3,6 +3,8 @@ name: Deploy staging
 on:
   push:
     branches: [main]
+  # Also started by release.yml after a release, so builds newer than the released one get a new round.
+  workflow_dispatch:
 
 permissions: {}
 
