@@ -177,6 +177,22 @@ node tools/ci/release-plan.mjs staging          # what the next push would build
 gh workflow run release.yml -f app=user-portal -f staging_tag=v1.0.0-staging1
 ```
 
+## POC results (2026-12-16)
+
+| Scenario | Run | Result |
+| --- | --- | --- |
+| first push, no tags | push `main` | both apps → `v1.0.0-staging1` |
+| affected: none | PR #1 (`.github/`, package.json script) | `plan` = `[]`, build skipped |
+| affected: one app | PR #2 `feat(ui-kit)` | CI built ui-kit + user-portal; only `user-portal/v1.0.0-staging2` |
+| release race | Release `user-portal` `v1.0.0-staging2`, merged PR #3 (→ `staging3`) before approving | `user-portal/v1.0.0` on the staging2 commit, same digest; staging3 not shipped |
+| affected: both apps, new round | PR #4 `fix(shared-utils)` | `user-portal/v1.0.1-staging1`, `supervisor-portal/v1.0.0-staging2` |
+| reject | Release `supervisor-portal`, rejected | `promote` failed, `cleanup` deleted the draft, no prod tag |
+
+Finding: `GITHUB_TOKEN` could not create a release on a commit whose `.github/workflows/*`
+differ from `main` (HTTP 403). Releasing `supervisor-portal/v1.0.0-staging1`, built before
+PR #1 changed the workflows, failed in `prepare`. The real setup should create tags and
+releases with the deploy GitHub App token, granted `workflows: write` (research note C12 #4).
+
 ## Not in this POC
 
 - Separate prod credentials (WIF attribute conditions) — research note C12 #1.
