@@ -104,6 +104,18 @@ jobs:
             echo "- GitOps (simulated): apps/$APP newTag=$BASE"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Releasing an older staging build (e.g. staging1 while staging2/3 exist) closes the round with
+  # unreleased changes left on main. Re-plan staging now so they get a new version without waiting for a PR.
+  refresh-staging:
+    needs: promote
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   cleanup:
     needs: [prepare, promote]
     if: always() && needs.prepare.result == 'success' && needs.promote.result != 'success'

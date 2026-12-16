@@ -40,6 +40,13 @@ export const nextStaging = ({ prod, stg, kind }) => {
   return { base: candidate, n: 1 };
 };
 
+// What HEAD is diffed against to decide whether an app needs a new staging build.
+// Open round: the latest staging build, so superseded runs never drop changes.
+// Closed round (released): the prod tag, so staging builds newer than what was released
+// (e.g. staging2/3 after releasing staging1) still get a new round.
+export const diffRef = ({ prod, stg }) =>
+  stg && (!prod || cmp(stg.base, prod.base) > 0) ? stg : prod;
+
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const nx = (...args) => execFileSync('pnpm', ['exec', 'nx', ...args], { encoding: 'utf8' }).trim();
 
@@ -87,8 +94,7 @@ const planStaging = () => {
   for (const app of apps) {
     const prod = latestProd(app);
     const stg = latestStaging(app);
-    // Compare against the last staging build (or prod) so superseded runs never drop changes.
-    const ref = stg ?? prod;
+    const ref = diffRef({ prod, stg });
     if (ref && !isAffected(app, ref.tag)) continue;
     const kind = bumpOf(commitMessages(prod ? `${prod.tag}..HEAD` : null, pathsOf(graph, app)));
     const { base, n } = nextStaging({ prod, stg, kind });

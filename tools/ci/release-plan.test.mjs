@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bumpOf, nextStaging, parseTag } from './release-plan.mjs';
+import { bumpOf, diffRef, nextStaging, parseTag } from './release-plan.mjs';
 
 const t = parseTag;
 
@@ -23,4 +23,13 @@ test('nextStaging', () => {
   assert.deepEqual(nextStaging({ prod: t('a/v1.2.0'), stg: t('a/v1.2.1-staging1'), kind: 'minor' }), { base: [1, 3, 0], n: 1 });
   // never lowers an existing round
   assert.deepEqual(nextStaging({ prod: t('a/v1.2.0'), stg: t('a/v1.3.0-staging2'), kind: 'patch' }), { base: [1, 3, 0], n: 3 });
+});
+
+test('diffRef', () => {
+  assert.equal(diffRef({ prod: null, stg: null }), null);
+  assert.equal(diffRef({ prod: null, stg: t('a/v1.0.0-staging2') }).tag, 'a/v1.0.0-staging2');
+  // open round: diff against the latest staging build
+  assert.equal(diffRef({ prod: t('a/v1.0.0'), stg: t('a/v1.0.1-staging3') }).tag, 'a/v1.0.1-staging3');
+  // released staging1 while staging2/3 exist: diff against prod so staging2/3 changes get a new round
+  assert.equal(diffRef({ prod: t('a/v1.0.1'), stg: t('a/v1.0.1-staging3') }).tag, 'a/v1.0.1');
 });
