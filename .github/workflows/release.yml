@@ -71,9 +71,14 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     permissions:
-      contents: write # git tag + publish release
+      contents: write # publish release
       packages: write # add prod tag to image
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Deploy key: the only actor the tag ruleset lets create <app>/v* tags (docs/environment-and-tag-protection.md).
+          ssh-key: ${{ secrets.TAG_PUSH_KEY }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -90,7 +95,8 @@ jobs:
           # Promote by digest: no rebuild, and an overwritten staging tag cannot swap the image.
           docker buildx imagetools create -t "$IMAGE:$BASE" "$IMAGE@$DIGEST"
           # Push the prod tag first, then publish, so the release attaches to an existing tag.
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$APP/$BASE" -f sha="$SHA" > /dev/null
+          git tag "$APP/$BASE" "$SHA"
+          git push origin "refs/tags/$APP/$BASE"
           gh release edit "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft=false
           {
             echo "### Released $APP/$BASE"

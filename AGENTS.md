@@ -36,7 +36,7 @@ node tools/ci/release-plan.mjs staging  # dry-run of the next staging plan
 
 ## CI rules
 
-- Never create, move or delete `<app>/v*` tags by hand; workflows own them. A staging tag is pushed only after its image push succeeds.
+- Never create, move or delete `<app>/v*` tags by hand; a ruleset rejects it. Only jobs in the `staging` / `production` environments push them, over SSH with `secrets.TAG_PUSH_KEY` (checkout `ssh-key`); never with `GITHUB_TOKEN`. A staging tag is pushed only after its image push succeeds. See [docs/environment-and-tag-protection.md](./docs/environment-and-tag-protection.md).
 - Version logic lives only in `tools/ci/release-plan.mjs`; change it together with `release-plan.test.mjs`.
 - Prod promotes the locked digest from `prepare`; never rebuild or re-resolve "latest staging" after approval.
 - `environment: production` goes on the job that holds prod permissions, not on a separate empty job.
