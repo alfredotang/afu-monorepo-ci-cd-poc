@@ -51,6 +51,8 @@ flowchart TD
   prep --> gate{"environment: production<br/>required reviewer"}
   gate -->|approve| promote["promote<br/>imagetools create :vX.Y.Z from digest<br/>git tag app/vX.Y.Z<br/>publish Release"]
   gate -->|reject| cleanup["cleanup<br/>delete draft"]
+  promote --> refresh["refresh-staging<br/>re-run deploy.yml"]
+  refresh -.-> plan
 ```
 
 ## Workflows
@@ -58,8 +60,8 @@ flowchart TD
 | File | Trigger | Does |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | PR to `main` | `quality-check`: unit tests of `tools/ci`, `nx affected -t build` vs PR base |
-| `.github/workflows/deploy.yml` | push `main` | `plan` → `build-staging` per affected app |
-| `.github/workflows/release.yml` | `workflow_dispatch` | `prepare` → `promote` (approval) → `cleanup` on reject/fail |
+| `.github/workflows/deploy.yml` | push `main`, `workflow_dispatch` | `plan` → `build-staging` per affected app |
+| `.github/workflows/release.yml` | `workflow_dispatch` | `prepare` → `promote` (approval) → `refresh-staging`, or `cleanup` on reject/fail |
 
 ### Staging (`deploy.yml`)
 
@@ -134,6 +136,42 @@ Next staging tag, recomputed on **every** build (fixes known issue #1 in the not
 | latest staging base == prod (just released) | `bump(prod)-staging1` |
 | latest staging base > prod, `bump(prod)` not higher | same base, N+1 |
 | latest staging base > prod, `bump(prod)` higher (a `feat` landed mid-round) | `bump(prod)-staging1` |
+
+Whether an app needs a build at all is decided by `nx affected` against a reference tag (`diffRef`):
+
+| Round | HEAD is diffed against | Why |
+| --- | --- | --- |
+| open (latest staging base > prod) | latest staging tag | superseded pending runs never drop changes |
+| closed (just released) | prod tag | builds newer than the released one still count as unreleased |
+
+### Fix first, feat later
+
+The base is recomputed on every build from **all** commits since the last prod tag, so the highest bump wins:
+
+```mermaid
+flowchart LR
+  p["v1.0.0 (prod)"] --> a["fix → v1.0.1-staging1"] --> b["fix → v1.0.1-staging2"] --> c["feat → v1.1.0-staging1"] --> d["fix → v1.1.0-staging2"]
+```
+
+A later `fix` never lowers it again: the round stays `v1.1.0`. Seen for real in this repo: user-portal `v1.0.1-staging1` → `v1.1.0-staging1` (PR #6).
+
+### Releasing an older staging build
+
+Example: staging is at `v1.0.1-staging3`, but QA approved only `v1.0.1-staging1`.
+
+```mermaid
+gitGraph TB:
+  commit id: "fix A" tag: "v1.0.1-staging1 + prod v1.0.1"
+  commit id: "fix B" tag: "v1.0.1-staging2"
+  commit id: "fix C (HEAD)" type: HIGHLIGHT tag: "v1.0.1-staging3, then v1.0.2-staging1 (B + C)"
+```
+
+1. Run Release with `staging_tag=v1.0.1-staging1`. The prod tag `v1.0.1` goes on staging1's commit and image.
+2. `staging2` / `staging3` can no longer be released, because their base `v1.0.1` is not newer than prod. Their names are misleading: the code in them is **not** in `v1.0.1`.
+3. `refresh-staging` re-runs `deploy.yml`. The round is closed, so `plan` diffs HEAD against the prod tag, sees B + C, and builds `v1.0.2-staging1` (or `v1.1.0` if B/C has a `feat`) from HEAD.
+4. QA verifies `v1.0.2-staging1` and releases it as usual.
+
+`refresh-staging` adds no commit: it builds the same HEAD again, so the fix C commit carries both `v1.0.1-staging3` and `v1.0.2-staging1`. Before this fix, B + C stayed stuck until the next PR touched the app.
 
 ```mermaid
 flowchart LR

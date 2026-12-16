@@ -52,13 +52,14 @@ flowchart TD
   prep --> gate{"environment: production<br/>required reviewer"}
   gate -->|approve| promote["promote<br/>tag the locked digest as :vX.Y.Z<br/>CI creates tag app/vX.Y.Z<br/>publish the Release"]
   gate -->|reject| cleanup["cleanup<br/>delete the draft, no prod tag"]
+  promote --> refresh["refresh-staging<br/>re-run Deploy staging so unreleased builds get a new version"]
 ```
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
 | [`ci.yml`](./.github/workflows/ci.yml) | PR to `main` | `quality-check`: runs the version-logic tests and `nx affected -t build` |
-| [`deploy.yml`](./.github/workflows/deploy.yml) | push to `main` | Builds each affected app, pushes the image, creates a staging tag |
-| [`release.yml`](./.github/workflows/release.yml) | manual | `prepare` → approval → `promote`, or `cleanup` on reject |
+| [`deploy.yml`](./.github/workflows/deploy.yml) | push to `main`, manual, after a release | Builds each affected app, pushes the image, creates a staging tag |
+| [`release.yml`](./.github/workflows/release.yml) | manual | `prepare` → approval → `promote` → `refresh-staging`, or `cleanup` on reject |
 
 All version tags are created by CI. A tag ruleset rejects anyone else, see [Q&A](#qa).
 
@@ -184,6 +185,8 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | Why can I merge my own PR without a review? | `main` requires a PR and `quality-check`, but 0 approvals, because the POC has one maintainer | [repo-settings.md](./docs/repo-settings.md#why-can-the-author-merge-their-own-pr) |
 | Where do I allow merge commits or rebase instead of squash? | Both in Settings → General and in the `main-protect` ruleset. It changes how versions are computed | [repo-settings.md](./docs/repo-settings.md#merge-methods) |
 | What if someone merges while a release waits for approval? | Nothing ships with it. The candidate (tag, commit, digest) is locked before approval | [ci-cd-flow.md](./docs/ci-cd-flow.md#release-releaseyml) |
+| I released `v1.0.1-staging1`, but `staging2` / `staging3` already exist. What happens to them? | They can't be released, because `v1.0.1` is now prod. After the release, `refresh-staging` rebuilds HEAD as a new round (`v1.0.2-staging1`, or `v1.1.0` if they contain a `feat`) that includes their changes. Release that one next | [ci-cd-flow.md](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
+| The first PR after a release was a `fix`, a later one a `feat`. Is the round stuck on patch? | No. Every build recomputes the bump from all commits since the last prod tag, so `v1.0.1-staging2` is followed by `v1.1.0-staging1`. A later `fix` keeps `v1.1.0` | [ci-cd-flow.md](./docs/ci-cd-flow.md#fix-first-feat-later) |
 | How is the next version decided? | From commit types since the app's last prod tag: `feat` gives minor, `!` gives major, anything else gives patch | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
 | Which version is in prod right now? | The newest `<app>/vX.Y.Z` tag without `-staging`, or the Releases page | [How to release](#from-the-cli) |
 | Why did a release fail with HTTP 403? | `GITHUB_TOKEN` cannot create a release on a commit whose workflow files differ from `main` | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
