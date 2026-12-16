@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        type: choice
+        options: [user-portal, supervisor-portal]
+      staging_tag:
+        description: Staging tag to release, e.g. v1.2.0-staging2 (empty = latest staging build)
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.app }}
+  cancel-in-progress: false
+
+jobs:
+  # No production access here. Locks the candidate (tag, commit, digest) BEFORE approval,
+  # so merges that land while waiting for a reviewer can never ride along.
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create draft release
+      packages: read
+    outputs:
+      base: ${{ steps.pick.outputs.base }}
+      sha: ${{ steps.pick.outputs.sha }}
+      image: ${{ steps.pick.outputs.image }}
+      digest: ${{ steps.pick.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: pick
+        env:
+          APP: ${{ inputs.app }}
+          INPUT_STG: ${{ inputs.staging_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PLAN=$(node tools/ci/release-plan.mjs prepare "$APP" ${INPUT_STG:+"$INPUT_STG"})
+          BASE=$(jq -r .base <<<"$PLAN"); STG=$(jq -r .stagingTag <<<"$PLAN")
+          SHA=$(jq -r .sha <<<"$PLAN"); PREV=$(jq -r .prev <<<"$PLAN")
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/$APP"
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE:${STG#*/}" --format '{{json .Manifest}}' | jq -r .digest)
+          test -n "$DIGEST" && test "$DIGEST" != null
+
+          gh release create "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft --target "$SHA" \
+            --title "$APP $BASE" --generate-notes --latest=false ${PREV:+--notes-start-tag "$PREV"}
+
+          {
+            echo "base=$BASE"; echo "sha=$SHA"; echo "image=$IMAGE"; echo "digest=$DIGEST"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release candidate $APP/$BASE"
+            echo "- from: \`$STG\` ($SHA)"
+            echo "- image: \`$IMAGE@$DIGEST\`"
+            echo "- previous prod: ${PREV:-none}"
+            echo "- draft: $(gh release view "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --json url -q .url)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The approval gate sits on the job that holds prod permissions, not on a separate empty job.
+  promote:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write # git tag + publish release
+      packages: write # add prod tag to image
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          APP: ${{ inputs.app }}
+          BASE: ${{ needs.prepare.outputs.base }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Promote by digest: no rebuild, and an overwritten staging tag cannot swap the image.
+          docker buildx imagetools create -t "$IMAGE:$BASE" "$IMAGE@$DIGEST"
+          # Push the prod tag first, then publish, so the release attaches to an existing tag.
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$APP/$BASE" -f sha="$SHA" > /dev/null
+          gh release edit "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft=false
+          {
+            echo "### Released $APP/$BASE"
+            echo "- image: \`$IMAGE:$BASE\` = \`$DIGEST\`"
+            echo "- GitOps (simulated): apps/$APP newTag=$BASE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    needs: [prepare, promote]
+    if: always() && needs.prepare.result == 'success' && needs.promote.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          TAG: ${{ inputs.app }}/${{ needs.prepare.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
