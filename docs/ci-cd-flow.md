@@ -1,0 +1,185 @@
+# CI/CD Flow (trunk-based + approved Release)
+
+POC of the flow proposed in the research note
+`zen-notes/GMI/Research/2026-12-15-github-migration-gitflow-and-release-strategy.md` (Part C).
+
+- One long-lived branch: `main`. No `dev` / `staging` branches.
+- Merge to `main` → affected apps build once → staging.
+- Prod = an approved staging image, promoted **by digest**, never rebuilt.
+- Each app has its own semver tags.
+
+| Real setup (research note) | This POC |
+| --- | --- |
+| GAR (`us-central1-docker.pkg.dev/...`) | GHCR `ghcr.io/alfredotang/afu-monorepo-ci-cd-poc/<app>` |
+| Separate staging / prod GCP SA via WIF | Same `GITHUB_TOKEN`; only the approval gate is real |
+| GitOps bump in `k8s-fe-deployment` + ArgoCD | Simulated: printed in the job summary |
+| 4 apps (portals + BFFs) | `user-portal`, `supervisor-portal` |
+
+## Workspace
+
+```mermaid
+flowchart LR
+  UP["apps/user-portal"] --> SU["packages/shared-utils"]
+  UP --> UK["packages/ui-kit"]
+  SP["apps/supervisor-portal"] --> SU
+  UP -.->|implicit| DI["docker (docker-image)"]
+  SP -.->|implicit| DI
+```
+
+| Change in | Affected apps |
+| --- | --- |
+| `packages/ui-kit` | user-portal |
+| `packages/shared-utils` | user-portal, supervisor-portal |
+| `apps/<app>` | that app |
+| `docker/` | all apps (`docker-image` project, implicit dependency) |
+| `nx.json` | all apps |
+| `package.json`, `pnpm-lock.yaml`, `tsconfig.base.json` | only projects that use the changed dependency / path (Nx decides) |
+| `docs/`, `*.md`, `.github/` | none |
+
+Dependencies come from TS imports (`@poc/*` paths in `tsconfig.base.json`), detected by `@nx/js`.
+
+## Overview
+
+```mermaid
+flowchart TD
+  feat["feature branch"] -->|"PR (squash)<br/>required check: quality-check"| main["main"]
+  main --> plan["deploy.yml: plan<br/>nx affected vs each app's latest staging tag<br/>compute next version"]
+  plan --> build["build-staging (matrix per app)<br/>nx build → docker push GHCR"]
+  build --> stgtag["git tag app/vX.Y.Z-stagingN<br/>(only after push succeeded)"]
+  stgtag -.->|QA verifies on staging| rel["release.yml (manual)<br/>app + optional staging_tag"]
+  rel --> prep["prepare (no prod access)<br/>lock tag + sha + digest<br/>draft GitHub Release"]
+  prep --> gate{"environment: production<br/>required reviewer"}
+  gate -->|approve| promote["promote<br/>imagetools create :vX.Y.Z from digest<br/>git tag app/vX.Y.Z<br/>publish Release"]
+  gate -->|reject| cleanup["cleanup<br/>delete draft"]
+```
+
+## Workflows
+
+| File | Trigger | Does |
+| --- | --- | --- |
+| `.github/workflows/ci.yml` | PR to `main` | `quality-check`: unit tests of `tools/ci`, `nx affected -t build` vs PR base |
+| `.github/workflows/deploy.yml` | push `main` | `plan` → `build-staging` per affected app |
+| `.github/workflows/release.yml` | `workflow_dispatch` | `prepare` → `promote` (approval) → `cleanup` on reject/fail |
+
+### Staging (`deploy.yml`)
+
+```mermaid
+sequenceDiagram
+  participant M as main
+  participant P as plan
+  participant B as build-staging (per app)
+  participant R as GHCR
+  M->>P: push
+  P->>P: base = latest app/v*-staging* tag (else prod tag, else build)
+  P->>P: nx show projects --affected --base=<tag>
+  P->>P: bump from commits in prod..HEAD touching app + deps
+  P->>B: matrix [{app, tag}]
+  B->>B: nx build app
+  B->>R: push :vX.Y.Z-stagingN
+  R-->>B: digest
+  B->>M: git tag app/vX.Y.Z-stagingN
+```
+
+Concurrency `deploy-staging`: one running + one pending; a newer push replaces the pending one.
+Nothing is lost because `plan` diffs against the latest staging **tag**, not `github.event.before`.
+
+### Release (`release.yml`)
+
+```mermaid
+sequenceDiagram
+  actor QA
+  participant Prep as prepare
+  participant Gate as env: production
+  actor Rev as Reviewer
+  participant Pro as promote
+  participant GH as GitHub Release
+  QA->>Prep: run (app, staging_tag?)
+  Prep->>Prep: lock staging tag, sha, image digest
+  Prep->>GH: draft release (no git tag yet)
+  Prep->>Gate: promote waits
+  Gate->>Rev: notify
+  alt approve
+    Rev->>Gate: approve
+    Gate->>Pro: start
+    Pro->>Pro: imagetools create :vX.Y.Z from @digest
+    Pro->>GH: create tag app/vX.Y.Z on locked sha
+    Pro->>GH: publish release
+  else reject
+    Rev->>Gate: reject
+    Gate-->>GH: cleanup deletes draft
+  end
+```
+
+The candidate is locked **before** approval, so merges that land while waiting for a reviewer
+never ride along to prod (research note C7).
+
+## Versioning
+
+Tags: `<app>/vX.Y.Z-stagingN` (staging build), `<app>/vX.Y.Z` (prod).
+Logic: `tools/ci/release-plan.mjs`, tests in `tools/ci/release-plan.test.mjs`.
+
+Bump, from commit messages in `<app>/<prod>..HEAD` (or last 30 commits) touching the app, its deps (incl. `docker/`), or root config:
+
+| Commit | Bump |
+| --- | --- |
+| `type!:` or `BREAKING CHANGE` | major |
+| `feat:` / `feat(scope):` | minor |
+| anything else | patch |
+
+Next staging tag, recomputed on **every** build (fixes known issue #1 in the note):
+
+| State | Next |
+| --- | --- |
+| no prod tag | `v1.0.0-stagingN` |
+| latest staging base == prod (just released) | `bump(prod)-staging1` |
+| latest staging base > prod, `bump(prod)` not higher | same base, N+1 |
+| latest staging base > prod, `bump(prod)` higher (a `feat` landed mid-round) | `bump(prod)-staging1` |
+
+```mermaid
+flowchart LR
+  p["v1.2.0 (prod)"] --> a["fix → v1.2.1-staging1"] --> b["fix → v1.2.1-staging2"] --> c["feat → v1.3.0-staging1"] ==>|release| r["v1.3.0 (prod)"] --> d["fix → v1.3.1-staging1"]
+```
+
+The repo is squash-merge only with PR title as commit message, so one PR = one commit = one bump vote.
+
+## Repo settings
+
+| Setting | Value |
+| --- | --- |
+| Merge | squash only, PR title + body, delete branch on merge |
+| Ruleset `main` | PR required, required check `quality-check`, no force push / deletion |
+| Ruleset tags `*/v*` | no update / deletion (admins bypass) |
+| Environment `staging` | no protection (records deployments) |
+| Environment `production` | required reviewer, branch `main` only |
+
+`prevent_self_review` is **off** in this POC because there is only one maintainer.
+Turn it on with a real team (research note B6 #2).
+
+## How to test
+
+| Scenario | Do | Expect |
+| --- | --- | --- |
+| affected: one app | PR changing `packages/ui-kit` | CI builds user-portal + ui-kit only; staging tags only user-portal |
+| affected: both apps | PR changing `packages/shared-utils` | both apps get staging tags |
+| affected: none | PR changing `docs/` | `plan` outputs `[]`, no build |
+| bump | `fix:` then `feat:` PR after a release | `vX.Y.(Z+1)-staging1` then `vX.(Y+1).0-staging1` |
+| superseded run | merge 3 PRs quickly | middle run cancelled while pending; next run still includes its changes |
+| release race | start Release, merge a PR before approving | prod tag lands on the locked sha, not the new one |
+| reject | reject the approval | draft release deleted, no prod tag |
+
+Useful commands:
+
+```sh
+git fetch --tags
+git tag -l 'user-portal/v*' --sort=-v:refname   # first without -staging = prod
+pnpm exec nx show projects --affected --base=user-portal/v1.0.0-staging1
+node tools/ci/release-plan.mjs staging          # what the next push would build
+gh workflow run release.yml -f app=user-portal -f staging_tag=v1.0.0-staging1
+```
+
+## Not in this POC
+
+- Separate prod credentials (WIF attribute conditions) — research note C12 #1.
+- Tag creation restricted to a deploy GitHub App — only update/delete are blocked here.
+- Per-app release notes (`actions/labeler` + `release-<app>.yml`); notes currently list every PR in range.
+- Hotfix from a non-`main` commit (C11).
