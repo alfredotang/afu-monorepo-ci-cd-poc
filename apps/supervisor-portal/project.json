@@ -1,0 +1,12 @@
+{
+  "name": "supervisor-portal",
+  "projectType": "application",
+  "sourceRoot": "apps/supervisor-portal/src",
+  "implicitDependencies": ["docker-image"],
+  "targets": {
+    "build": {
+      "command": "tsc -p apps/supervisor-portal/tsconfig.json && esbuild apps/supervisor-portal/src/main.ts --bundle --platform=node --outfile=dist/apps/supervisor-portal/main.js",
+      "outputs": ["{workspaceRoot}/dist/apps/supervisor-portal"]
+    }
+  }
+}

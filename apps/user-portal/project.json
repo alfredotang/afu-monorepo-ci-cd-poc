@@ -1,0 +1,12 @@
+{
+  "name": "user-portal",
+  "projectType": "application",
+  "sourceRoot": "apps/user-portal/src",
+  "implicitDependencies": ["docker-image"],
+  "targets": {
+    "build": {
+      "command": "tsc -p apps/user-portal/tsconfig.json && esbuild apps/user-portal/src/main.ts --bundle --platform=node --outfile=dist/apps/user-portal/main.js",
+      "outputs": ["{workspaceRoot}/dist/apps/user-portal"]
+    }
+  }
+}
