@@ -1,1 +1,1 @@
-export const formatVersion = (app: string, version: string): string => `${app}@${version}`;
+export const formatVersion = (app: string, version: string): string => `${app} @ ${version}`;
