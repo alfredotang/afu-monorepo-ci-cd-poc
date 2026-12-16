@@ -64,6 +64,47 @@ The bump is decided by the commit types merged since the app's last production t
 | `feat: ...` | minor |
 | anything else (`fix`, `chore`, ...) | patch |
 
+### Real history of this repo
+
+`UP` = user-portal, `SP` = supervisor-portal. Each PR is squash-merged into a single commit on `main`, and the PR branch is deleted afterwards. A release adds no commit: the prod tag goes on the commit the staging build came from.
+
+```mermaid
+gitGraph TB:
+  commit id: "initial setup" tag: "UP+SP v1.0.0-staging1"
+  branch ci/bump-actions
+  commit id: "bump actions"
+  checkout main
+  commit id: "#1 ci (no app affected)"
+  branch feat/ui-kit-footer
+  commit id: "footer helper"
+  checkout main
+  commit id: "#2 feat(ui-kit)" tag: "UP v1.0.0-staging2, prod UP v1.0.0"
+  branch fix/user-portal-banner
+  commit id: "banner title"
+  checkout main
+  commit id: "#3 fix(user-portal)" tag: "UP v1.0.0-staging3"
+  branch fix/shared-utils-format
+  commit id: "separator"
+  checkout main
+  commit id: "#4 fix(shared-utils)" tag: "UP v1.0.1-staging1, SP v1.0.0-staging2"
+  commit id: "#5 docs"
+  branch feat/app-uptime
+  commit id: "start time"
+  checkout main
+  commit id: "#6 feat (both apps)" tag: "UP v1.1.0-staging1, SP v1.0.0-staging3, prod UP v1.1.0, prod SP v1.0.0"
+  commit id: "#7 docs"
+```
+
+How to read it:
+
+- **#2:** `feat(ui-kit)` rebuilt only user-portal. The release locked this commit while it waited for approval.
+- **#3:** this build was merged during that wait. It was not shipped with `v1.0.0`.
+- **#4:** `v1.0.0` had been released, so user-portal started a new round. A `fix` gives `v1.0.1`.
+- **#6:** a `feat` landed mid-round, which raised user-portal from `v1.0.1` to `v1.1.0`. Both apps were then released from this commit.
+- **#1, #5, #7:** these touch no app, so no build ran and no tag was created.
+
+### Version rounds
+
 ```mermaid
 flowchart LR
   p["v1.2.0 (prod)"] --> a["fix → v1.2.1-staging1"] --> b["fix → v1.2.1-staging2"] --> c["feat → v1.3.0-staging1"] ==>|release| r["v1.3.0 (prod)"] --> d["fix → v1.3.1-staging1"]
