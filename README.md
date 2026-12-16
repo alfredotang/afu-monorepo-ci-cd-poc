@@ -19,6 +19,7 @@ The app code is intentionally trivial. What is under test is the pipeline. For t
 - [How to release](#how-to-release)
   - [From the GitHub UI](#from-the-github-ui)
   - [From the CLI](#from-the-cli)
+- [Q&A](#qa)
 - [Local development](#local-development)
 
 ## Workspace
@@ -59,7 +60,7 @@ flowchart TD
 | [`deploy.yml`](./.github/workflows/deploy.yml) | push to `main` | Builds each affected app, pushes the image, creates a staging tag |
 | [`release.yml`](./.github/workflows/release.yml) | manual | `prepare` → approval → `promote`, or `cleanup` on reject |
 
-All tags are created by CI. Never create, move or delete `<app>/v*` tags by hand.
+All version tags are created by CI. A tag ruleset rejects anyone else, see [Q&A](#qa).
 
 ## Versioning
 
@@ -172,6 +173,20 @@ gh api -X POST repos/{owner}/{repo}/actions/runs/$RUN_ID/pending_deployments \
 ```
 
 The candidate is locked **before** approval. A merge that lands while the release waits for a reviewer is never shipped with it.
+
+## Q&A
+
+| Question | Short answer | Details |
+| --- | --- | --- |
+| Who creates the version tags? | CI only: `build-staging` creates staging tags, `promote` creates prod tags. Both push with a deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md) |
+| Can someone push a tag by hand and break versioning? | No. The `*/v*` tag ruleset rejects create, update and delete from everyone, admins included, except the CI deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#3-tag-ruleset) |
+| How are the `staging` / `production` environments set up? | Both allow `main` only and hold the tag key. `production` also needs a reviewer | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
+| Why can I merge my own PR without a review? | `main` requires a PR and `quality-check`, but 0 approvals, because the POC has one maintainer | [repo-settings.md](./docs/repo-settings.md#why-can-the-author-merge-their-own-pr) |
+| Where do I allow merge commits or rebase instead of squash? | Both in Settings → General and in the `main-protect` ruleset. It changes how versions are computed | [repo-settings.md](./docs/repo-settings.md#merge-methods) |
+| What if someone merges while a release waits for approval? | Nothing ships with it. The candidate (tag, commit, digest) is locked before approval | [ci-cd-flow.md](./docs/ci-cd-flow.md#release-releaseyml) |
+| How is the next version decided? | From commit types since the app's last prod tag: `feat` gives minor, `!` gives major, anything else gives patch | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
+| Which version is in prod right now? | The newest `<app>/vX.Y.Z` tag without `-staging`, or the Releases page | [How to release](#from-the-cli) |
+| Why did a release fail with HTTP 403? | `GITHUB_TOKEN` cannot create a release on a commit whose workflow files differ from `main` | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
 
 ## Local development
 
