@@ -66,13 +66,14 @@ UI: **Settings → Deploy keys → Add deploy key**. Tick *Allow write access*.
 | Required reviewers | — | lead + 1 senior engineer / QA (this POC: repo owner; add players as needed) |
 | Prevent self-review | — | **on** with a team (off in this POC) |
 | Wait timer | — | 0 |
+| Allow administrators to bypass | either | **off**, so admins also go through Review deployments (this POC: on, see note) |
 | Deployment branches and tags | Selected branches: `main` | Selected branches: `main` |
 | Environment secrets | `TAG_PUSH_KEY` | `TAG_PUSH_KEY` (real setup: also prod cloud credentials, GitOps token) |
 
 ```sh
 # production
 gh api -X PUT repos/{owner}/{repo}/environments/production --input - <<'EOF'
-{"wait_timer":0,"prevent_self_review":true,
+{"wait_timer":0,"prevent_self_review":true,"can_admins_bypass":false,
  "reviewers":[{"type":"User","id":<USER_ID>},{"type":"Team","id":<TEAM_ID>}],
  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
 EOF
@@ -89,6 +90,7 @@ Notes:
 
 - Up to 6 reviewers (people or teams). Any **one** approval is enough. A personal-account repo has no teams, so list people.
 - Playground mode (this POC): anyone with write access can start a release, but only the listed reviewers can approve `promote`. Self-review is allowed, so a reviewer can approve their own release.
+- *Allow administrators to bypass configured protection rules* is on by default. While it is on, an admin can skip the approval on a waiting run. Turn it off so even admins need a reviewer's approval (UI: untick it on the environment page; API: `"can_admins_bypass": false`).
 - Private repos need GitHub Enterprise for required reviewers. Public repos get them on every plan.
 
 ### 3. Tag ruleset
