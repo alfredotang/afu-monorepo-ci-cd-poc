@@ -9,6 +9,18 @@ A proof of concept of a trunk-based CI/CD flow for an Nx monorepo on GitHub:
 
 The app code is intentionally trivial. What is under test is the pipeline. For the full design and the test results, see [docs/ci-cd-flow.md](./docs/ci-cd-flow.md).
 
+## Contents
+
+- [Workspace](#workspace)
+- [Flow](#flow)
+- [Versioning](#versioning)
+  - [Real history of this repo](#real-history-of-this-repo)
+  - [Version rounds](#version-rounds)
+- [How to release](#how-to-release)
+  - [From the GitHub UI](#from-the-github-ui)
+  - [From the CLI](#from-the-cli)
+- [Local development](#local-development)
+
 ## Workspace
 
 ```mermaid
