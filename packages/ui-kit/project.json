@@ -1,0 +1,8 @@
+{
+  "name": "ui-kit",
+  "projectType": "library",
+  "sourceRoot": "packages/ui-kit/src",
+  "targets": {
+    "build": { "command": "tsc -p packages/ui-kit/tsconfig.json" }
+  }
+}

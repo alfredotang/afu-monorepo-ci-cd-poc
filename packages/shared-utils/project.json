@@ -1,0 +1,8 @@
+{
+  "name": "shared-utils",
+  "projectType": "library",
+  "sourceRoot": "packages/shared-utils/src",
+  "targets": {
+    "build": { "command": "tsc -p packages/shared-utils/tsconfig.json" }
+  }
+}
