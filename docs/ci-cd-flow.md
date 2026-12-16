@@ -148,9 +148,11 @@ The repo is squash-merge only with PR title as commit message, so one PR = one c
 | --- | --- |
 | Merge | squash only, PR title + body, delete branch on merge |
 | Ruleset `main` | PR required, required check `quality-check`, no force push / deletion |
-| Ruleset tags `*/v*` | no update / deletion (admins bypass) |
-| Environment `staging` | no protection (records deployments) |
-| Environment `production` | required reviewer, branch `main` only |
+| Ruleset tags `*/v*` | create / update / delete only by deploy key `ci-tag-pusher` |
+| Environment `staging` | branch `main` only, secret `TAG_PUSH_KEY` |
+| Environment `production` | required reviewer, branch `main` only, secret `TAG_PUSH_KEY` |
+
+Details: [repo-settings.md](./repo-settings.md), [environment-and-tag-protection.md](./environment-and-tag-protection.md).
 
 `prevent_self_review` is **off** in this POC because there is only one maintainer.
 Turn it on with a real team (research note B6 #2).
@@ -196,6 +198,6 @@ releases with the deploy GitHub App token, granted `workflows: write` (research 
 ## Not in this POC
 
 - Separate prod credentials (WIF attribute conditions) — research note C12 #1.
-- Tag creation restricted to a deploy GitHub App — only update/delete are blocked here.
+- A GitHub App instead of the deploy key for tagging ([environment-and-tag-protection.md](./environment-and-tag-protection.md#why-not-just-github_token)).
 - Per-app release notes (`actions/labeler` + `release-<app>.yml`); notes currently list every PR in range.
 - Hotfix from a non-`main` commit (C11).
