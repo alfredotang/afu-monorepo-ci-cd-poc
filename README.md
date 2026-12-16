@@ -1,0 +1,133 @@
+# afu-monorepo-ci-cd-poc
+
+A proof of concept of a trunk-based CI/CD flow for an Nx monorepo on GitHub:
+
+- **One long-lived branch:** `main`.
+- **Merge to `main`:** only the apps that `nx affected` reports are built and deployed to staging.
+- **Release:** pick a staging build, a reviewer approves it, and that same image goes to production. Nothing is rebuilt.
+- **Versions:** each app has its own semver, created automatically from commit messages.
+
+The app code is intentionally trivial. What is under test is the pipeline. For the full design and the test results, see [docs/ci-cd-flow.md](./docs/ci-cd-flow.md).
+
+## Workspace
+
+```mermaid
+flowchart LR
+  UP["apps/user-portal"] --> SU["packages/shared-utils"]
+  UP --> UK["packages/ui-kit"]
+  SP["apps/supervisor-portal"] --> SU
+```
+
+| Change in | Apps rebuilt |
+| --- | --- |
+| `packages/ui-kit` | user-portal |
+| `packages/shared-utils` | user-portal, supervisor-portal |
+| `apps/<app>` | that app |
+| `docker/`, `nx.json` | all apps |
+| `docs/`, `.github/`, `*.md` | none |
+
+## Flow
+
+```mermaid
+flowchart TD
+  feat["feature branch"] -->|"PR, squash merge<br/>required check: quality-check"| main["main"]
+  main --> plan["Deploy staging: plan<br/>nx affected vs each app's latest staging tag<br/>compute next version"]
+  plan --> build["build-staging (per affected app)<br/>nx build → push image to GHCR"]
+  build --> stg["CI creates tag app/vX.Y.Z-stagingN<br/>(only after the image push succeeds)"]
+  stg -.->|QA verifies on staging| rel["Release workflow (manual)<br/>choose app + staging tag"]
+  rel --> prep["prepare (no prod access)<br/>lock tag, commit, image digest<br/>create draft GitHub Release"]
+  prep --> gate{"environment: production<br/>required reviewer"}
+  gate -->|approve| promote["promote<br/>tag the locked digest as :vX.Y.Z<br/>CI creates tag app/vX.Y.Z<br/>publish the Release"]
+  gate -->|reject| cleanup["cleanup<br/>delete the draft, no prod tag"]
+```
+
+| Workflow | Trigger | What it does |
+| --- | --- | --- |
+| [`ci.yml`](./.github/workflows/ci.yml) | PR to `main` | `quality-check`: runs the version-logic tests and `nx affected -t build` |
+| [`deploy.yml`](./.github/workflows/deploy.yml) | push to `main` | Builds each affected app, pushes the image, creates a staging tag |
+| [`release.yml`](./.github/workflows/release.yml) | manual | `prepare` → approval → `promote`, or `cleanup` on reject |
+
+All tags are created by CI. Never create, move or delete `<app>/v*` tags by hand.
+
+## Versioning
+
+| Tag | Meaning |
+| --- | --- |
+| `user-portal/v1.2.0-staging3` | 3rd staging build of the upcoming `v1.2.0` |
+| `user-portal/v1.2.0` | Released to production |
+
+The bump is decided by the commit types merged since the app's last production tag. Only commits that touch the app or its dependencies count.
+
+| Commit (= PR title, because merges are squashed) | Bump |
+| --- | --- |
+| `feat!: ...` or `BREAKING CHANGE` | major |
+| `feat: ...` | minor |
+| anything else (`fix`, `chore`, ...) | patch |
+
+```mermaid
+flowchart LR
+  p["v1.2.0 (prod)"] --> a["fix → v1.2.1-staging1"] --> b["fix → v1.2.1-staging2"] --> c["feat → v1.3.0-staging1"] ==>|release| r["v1.3.0 (prod)"] --> d["fix → v1.3.1-staging1"]
+```
+
+## How to release
+
+![Release demo](./docs/assets/release-demo.gif)
+
+The GIF plays at 2× speed. The full-speed recording is at [docs/assets/release-demo.mp4](./docs/assets/release-demo.mp4).
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant R as Release workflow
+  actor Rev as Reviewer
+  participant GH as GitHub
+  You->>R: Run workflow (app, staging tag)
+  R->>GH: prepare: lock digest, draft Release
+  R->>Rev: promote waits for "production" approval
+  alt Approve
+    Rev->>R: Review deployments → Approve
+    R->>GH: image :vX.Y.Z, tag app/vX.Y.Z, publish Release
+  else Reject
+    Rev->>R: Review deployments → Reject
+    R->>GH: cleanup deletes the draft
+  end
+```
+
+### From the GitHub UI
+
+1. Go to **Actions → Release → Run workflow**.
+2. Pick the **app**. Optionally enter a **staging tag**, such as `v1.0.0-staging3`. Leave it empty to use the latest staging build.
+3. Open the run. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest and a link to the draft Release. Check the draft's release notes.
+4. Click **Review deployments**, tick **production**, then choose **Approve and deploy** or **Reject**.
+5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release. If rejected, `cleanup` deletes the draft.
+
+### From the CLI
+
+```sh
+# see what is on staging / prod
+git fetch --tags
+git tag -l 'user-portal/v*' --sort=-v:refname        # first tag without -staging = prod
+
+# start a release
+gh workflow run release.yml -f app=user-portal -f staging_tag=v1.1.0-staging1
+
+# approve (or state=rejected)
+RUN_ID=$(gh run list -w release.yml -L1 --json databaseId -q '.[0].databaseId')
+ENV_ID=$(gh api repos/{owner}/{repo}/environments/production -q .id)
+gh api -X POST repos/{owner}/{repo}/actions/runs/$RUN_ID/pending_deployments \
+  -F "environment_ids[]=$ENV_ID" -f state=approved -f comment="LGTM"
+```
+
+The candidate is locked **before** approval. A merge that lands while the release waits for a reviewer is never shipped with it.
+
+## Local development
+
+```sh
+pnpm install
+pnpm exec nx run-many -t build
+pnpm exec nx affected -t build --base=main
+node --test tools/ci/*.test.mjs            # version logic tests
+node tools/ci/release-plan.mjs staging     # what the next push to main would build
+```
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Agent instructions are in [AGENTS.md](./AGENTS.md).
