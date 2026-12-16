@@ -1,0 +1,102 @@
+name: Deploy staging
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+# One running + one pending; a newer push replaces the pending run.
+# Nothing is lost: plan diffs each app against its latest staging tag, not github.event.before.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: plan
+        run: |
+          MATRIX=$(node tools/ci/release-plan.mjs staging)
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Staging plan"
+            echo '```json'
+            echo "$MATRIX" | jq .
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-staging:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: write # push git tag
+      packages: write # push image to GHCR
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - env:
+          APP: ${{ matrix.app }}
+        run: pnpm exec nx build "$APP"
+      - id: meta
+        env:
+          APP: ${{ matrix.app }}
+          TAG: ${{ matrix.tag }}
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/$APP" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#*/}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/app.dockerfile
+          push: true
+          build-args: |
+            APP=${{ matrix.app }}
+            APP_VERSION=${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      # Tag only after the image push succeeded, so a git tag always has an image behind it.
+      - env:
+          TAG: ${{ matrix.tag }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          {
+            echo "### $TAG"
+            echo "- image: \`$IMAGE@$DIGEST\`"
+            echo "- GitOps (simulated): apps/${TAG%%/*}-staging newTag=${TAG#*/}"
+          } >> "$GITHUB_STEP_SUMMARY"
