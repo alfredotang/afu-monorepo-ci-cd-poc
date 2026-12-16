@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// Version + affected planning for the trunk-based release flow (see docs/ci-cd-flow.md).
+//   node tools/ci/release-plan.mjs staging                 -> JSON [{ app, base, tag }] for affected apps
+//   node tools/ci/release-plan.mjs prepare <app> [stgTag]  -> JSON { base, stagingTag, sha, prev }
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Root files that affect every app's build output.
+const GLOBAL_PATHS = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'nx.json', 'tsconfig.base.json'];
+const TAG_RE = /^(.+)\/v(\d+)\.(\d+)\.(\d+)(?:-staging(\d+))?$/;
+
+export const parseTag = (tag) => {
+  const m = TAG_RE.exec(tag);
+  if (!m) return null;
+  return { tag, app: m[1], base: [+m[2], +m[3], +m[4]], n: m[5] ? +m[5] : null };
+};
+
+const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+const fmt = (v) => `v${v.join('.')}`;
+
+export const bumpOf = (messages) => {
+  if (messages.some((m) => /BREAKING CHANGE/.test(m) || /^\w+(\(.*\))?!:/.test(m))) return 'major';
+  if (messages.some((m) => /^feat(\(.*\))?:/.test(m))) return 'minor';
+  return 'patch';
+};
+
+const bump = ([x, y, z], kind) =>
+  kind === 'major' ? [x + 1, 0, 0] : kind === 'minor' ? [x, y + 1, 0] : [x, y, z + 1];
+
+// Base is recomputed on every build so a feat merged mid-round still raises the version.
+export const nextStaging = ({ prod, stg, kind }) => {
+  const candidate = prod ? bump(prod.base, kind) : [1, 0, 0];
+  if (stg && (!prod || cmp(stg.base, prod.base) > 0)) {
+    const base = cmp(candidate, stg.base) > 0 ? candidate : stg.base;
+    return { base, n: cmp(base, stg.base) === 0 ? stg.n + 1 : 1 };
+  }
+  return { base: candidate, n: 1 };
+};
+
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const nx = (...args) => execFileSync('pnpm', ['exec', 'nx', ...args], { encoding: 'utf8' }).trim();
+
+const appTags = (app) =>
+  git('tag', '-l', `${app}/v*`).split('\n').filter(Boolean).map(parseTag).filter((t) => t && t.app === app);
+
+const latest = (tags) =>
+  tags.sort((a, b) => cmp(b.base, a.base) || (b.n ?? 0) - (a.n ?? 0))[0] ?? null;
+
+const latestProd = (app) => latest(appTags(app).filter((t) => t.n === null));
+const latestStaging = (app) => latest(appTags(app).filter((t) => t.n !== null));
+
+const readGraph = () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'nx-graph-')), 'graph.json');
+  nx('graph', `--file=${file}`);
+  return JSON.parse(readFileSync(file, 'utf8')).graph;
+};
+
+// App root + roots of every project it depends on (transitively) + global files.
+const pathsOf = (graph, app) => {
+  const seen = new Set([app]);
+  const queue = [app];
+  while (queue.length) {
+    for (const d of graph.dependencies[queue.shift()] ?? []) {
+      if (graph.nodes[d.target] && !seen.has(d.target)) {
+        seen.add(d.target);
+        queue.push(d.target);
+      }
+    }
+  }
+  return [...[...seen].map((p) => graph.nodes[p].data.root), ...GLOBAL_PATHS];
+};
+
+const commitMessages = (range, paths) =>
+  git('log', '--no-merges', '--format=%B%x00', ...(range ? [range] : ['-n', '30']), '--', ...paths)
+    .split('\0').map((s) => s.trim()).filter(Boolean);
+
+const isAffected = (app, base) =>
+  JSON.parse(nx('show', 'projects', '--affected', `--base=${base}`, '--head=HEAD', '--type=app', '--json')).includes(app);
+
+const planStaging = () => {
+  const graph = readGraph();
+  const apps = Object.values(graph.nodes).filter((n) => n.type === 'app').map((n) => n.name).sort();
+  const out = [];
+  for (const app of apps) {
+    const prod = latestProd(app);
+    const stg = latestStaging(app);
+    // Compare against the last staging build (or prod) so superseded runs never drop changes.
+    const ref = stg ?? prod;
+    if (ref && !isAffected(app, ref.tag)) continue;
+    const kind = bumpOf(commitMessages(prod ? `${prod.tag}..HEAD` : null, pathsOf(graph, app)));
+    const { base, n } = nextStaging({ prod, stg, kind });
+    out.push({ app, base: fmt(base), tag: `${app}/${fmt(base)}-staging${n}` });
+  }
+  return out;
+};
+
+const planPrepare = (app, input) => {
+  const stg = input ? parseTag(input.includes('/') ? input : `${app}/${input}`) : latestStaging(app);
+  if (!stg || stg.app !== app || stg.n === null) throw new Error(`no staging tag for ${app}: ${input ?? '(latest)'}`);
+  const sha = git('rev-list', '-n', '1', stg.tag); // fails if the tag does not exist
+  const prod = latestProd(app);
+  if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`${stg.tag} is not newer than prod ${prod.tag}`);
+  return { base: fmt(stg.base), stagingTag: stg.tag, sha, prev: prod?.tag ?? '' };
+};
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [cmd, app, input] = process.argv.slice(2);
+  const result = cmd === 'staging' ? planStaging() : cmd === 'prepare' ? planPrepare(app, input) : null;
+  if (!result) {
+    console.error('usage: release-plan.mjs staging | prepare <app> [stagingTag]');
+    process.exit(2);
+  }
+  console.log(JSON.stringify(result));
+}
