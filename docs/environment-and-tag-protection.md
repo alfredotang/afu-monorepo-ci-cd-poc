@@ -63,7 +63,7 @@ UI: **Settings → Deploy keys → Add deploy key**. Tick *Allow write access*.
 
 | Setting | `staging` | `production` |
 | --- | --- | --- |
-| Required reviewers | — | lead + 1 senior engineer / QA (**none** in this POC: playground mode) |
+| Required reviewers | — | lead + 1 senior engineer / QA (this POC: repo owner; add players as needed) |
 | Prevent self-review | — | **on** with a team (off in this POC) |
 | Wait timer | — | 0 |
 | Deployment branches and tags | Selected branches: `main` | Selected branches: `main` |
@@ -88,7 +88,7 @@ gh api -X POST repos/{owner}/{repo}/environments/staging/deployment-branch-polic
 Notes:
 
 - Up to 6 reviewers (people or teams). Any **one** approval is enough. A personal-account repo has no teams, so list people.
-- Playground mode (this POC): no reviewers, so anyone who can run the workflow on `main` promotes straight away. The `main`-only branch policy and the environment-scoped `TAG_PUSH_KEY` still apply.
+- Playground mode (this POC): anyone with write access can start a release, but only the listed reviewers can approve `promote`. Self-review is allowed, so a reviewer can approve their own release.
 - Private repos need GitHub Enterprise for required reviewers. Public repos get them on every plan.
 
 ### 3. Tag ruleset

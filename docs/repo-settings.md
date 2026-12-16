@@ -22,7 +22,8 @@ The POC is open for everyone to try. Anyone with write access can:
 | Action | Gate |
 | --- | --- |
 | Merge a PR | `quality-check` must pass. No review is needed |
-| Release to prod | None. The `production` environment has no required reviewers, so `promote` runs right after `prepare` |
+| Start a release | None |
+| Promote to prod | A `production` environment reviewer must approve (currently the repo owner) |
 
 Still enforced: PRs only into `main`, squash only, no force push, and only CI may create version tags.
 

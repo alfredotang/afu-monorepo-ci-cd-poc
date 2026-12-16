@@ -8,13 +8,13 @@ A proof of concept of a trunk-based CI/CD flow for an Nx monorepo on GitHub:
 - **Versions:** each app has its own semver, created automatically from commit messages.
 
 > [!NOTE]
-> **Playground mode.** This is a POC for everyone to try. Anyone with write access can merge PRs and run releases:
+> **Playground mode.** This is a POC for everyone to try:
 >
-> - **PRs:** they need the `quality-check` CI to pass, but **no review**.
-> - **Releases:** `promote` runs right after `prepare`. There is **no approval step**, because the `production` environment has no required reviewers.
+> - **Merging PRs:** anyone with write access can merge. PRs need the `quality-check` CI to pass, but **no review**.
+> - **Running a release:** anyone with write access can start one.
+> - **Going to prod:** still needs **approval** from a reviewer of the `production` environment. That is currently the repo owner; ask to be added (up to 6 people).
 > - **Write access:** ask the repo owner to add you as a collaborator.
 >
-> The diagrams below show the intended production setup, approval gate included. To turn the gate back on, see [Q&A](#qa).
 > Tag protection stays on: only CI can create version tags.
 
 The app code is intentionally trivial. What is under test is the pipeline. For the full design and the test results, see [docs/ci-cd-flow.md](./docs/ci-cd-flow.md).
@@ -59,7 +59,7 @@ flowchart TD
   build --> stg["CI creates tag app/vX.Y.Z-stagingN<br/>(only after the image push succeeds)"]
   stg -.->|QA verifies on staging| rel["Release workflow (manual)<br/>choose app + staging tag"]
   rel --> prep["prepare (no prod access)<br/>lock tag, commit, image digest<br/>create draft GitHub Release"]
-  prep --> gate{"environment: production<br/>required reviewer<br/>(off in playground mode)"}
+  prep --> gate{"environment: production<br/>required reviewer"}
   gate -->|approve| promote["promote<br/>tag the locked digest as :vX.Y.Z<br/>CI creates tag app/vX.Y.Z<br/>publish the Release"]
   gate -->|reject| cleanup["cleanup<br/>delete the draft, no prod tag"]
   promote --> refresh["refresh-staging<br/>re-run Deploy staging so unreleased builds get a new version"]
@@ -163,8 +163,8 @@ sequenceDiagram
 1. Go to **Actions → Release → Run workflow**.
 2. Pick the **app**. Optionally enter a **staging tag**, such as `v1.0.0-staging3`. Leave it empty to use the latest staging build.
 3. Open the run. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest and a link to the draft Release. Check the draft's release notes.
-4. With the gate on, click **Review deployments**, tick **production**, then choose **Approve and deploy** or **Reject**. In playground mode this step is skipped and `promote` starts right away.
-5. If approved (or in playground mode), `promote` creates `app/vX.Y.Z` and publishes the Release. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
+4. A `production` reviewer clicks **Review deployments**, ticks **production**, then chooses **Approve and deploy** or **Reject**. Reviewers get an email or GitHub notification.
+5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
 
 ### From the CLI
 
@@ -176,7 +176,7 @@ git tag -l 'user-portal/v*' --sort=-v:refname        # first tag without -stagin
 # start a release
 gh workflow run release.yml -f app=user-portal -f staging_tag=v1.1.0-staging1
 
-# approve (or state=rejected); only needed when the gate is on
+# approve (or state=rejected); you must be a production reviewer
 RUN_ID=$(gh run list -w release.yml -L1 --json databaseId -q '.[0].databaseId')
 ENV_ID=$(gh api repos/{owner}/{repo}/environments/production -q .id)
 gh api -X POST repos/{owner}/{repo}/actions/runs/$RUN_ID/pending_deployments \
@@ -191,9 +191,9 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | --- | --- | --- |
 | Who creates the version tags? | CI only: `build-staging` creates staging tags, `promote` creates prod tags. Both push with a deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md) |
 | Can someone push a tag by hand and break versioning? | No. The `*/v*` tag ruleset rejects create, update and delete from everyone, admins included, except the CI deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#3-tag-ruleset) |
-| Who can merge and release right now? | Anyone with write access (playground mode). PRs only need `quality-check`, and releases have no approval step | [Playground mode](#afu-monorepo-ci-cd-poc), [repo-settings.md](./docs/repo-settings.md#playground-mode) |
-| How do I turn the release approval back on? | Add required reviewers to the `production` environment: Settings → Environments → production → Required reviewers (max 6 people). Also turn on *Prevent self-review* | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
-| How are the `staging` / `production` environments set up? | Both allow `main` only and hold the tag key. `production` needs a reviewer in the real setup; that requirement is off in playground mode | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
+| Who can merge and release right now? | Playground mode: anyone with write access can merge (only `quality-check` required) and start a release. Promoting to prod still needs a `production` reviewer to approve | [repo-settings.md](./docs/repo-settings.md#playground-mode) |
+| How do I become a release approver? | The owner adds you under Settings → Environments → production → Required reviewers. It takes up to 6 people, and any one approval is enough | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
+| How are the `staging` / `production` environments set up? | Both allow `main` only and hold the tag key. `production` also needs a reviewer | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
 | Why can I merge my own PR without a review? | Playground mode: `main` requires a PR and `quality-check`, but 0 approvals | [repo-settings.md](./docs/repo-settings.md#why-can-the-author-merge-their-own-pr) |
 | Where do I allow merge commits or rebase instead of squash? | Both in Settings → General and in the `main-protect` ruleset. It changes how versions are computed | [repo-settings.md](./docs/repo-settings.md#merge-methods) |
 | What if someone merges while a release waits for approval? | Nothing ships with it. The candidate (tag, commit, digest) is locked before approval | [ci-cd-flow.md](./docs/ci-cd-flow.md#release-releaseyml) |

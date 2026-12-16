@@ -11,7 +11,7 @@ POC of the flow proposed in the research note
 | Real setup (research note) | This POC |
 | --- | --- |
 | GAR (`us-central1-docker.pkg.dev/...`) | GHCR `ghcr.io/alfredotang/afu-monorepo-ci-cd-poc/<app>` |
-| Separate staging / prod GCP SA via WIF | Same `GITHUB_TOKEN` for images. The approval gate is built in, but off in playground mode |
+| Separate staging / prod GCP SA via WIF | Same `GITHUB_TOKEN` for images; only the approval gate is real |
 | GitOps bump in `k8s-fe-deployment` + ArgoCD | Simulated: printed in the job summary |
 | 4 apps (portals + BFFs) | `user-portal`, `supervisor-portal` |
 
@@ -188,12 +188,12 @@ The repo is squash-merge only with PR title as commit message, so one PR = one c
 | Ruleset `main` | PR required, required check `quality-check`, no force push / deletion |
 | Ruleset tags `*/v*` | create / update / delete only by deploy key `ci-tag-pusher` |
 | Environment `staging` | branch `main` only, secret `TAG_PUSH_KEY` |
-| Environment `production` | branch `main` only, secret `TAG_PUSH_KEY`; required reviewers **off** (playground mode, see [repo-settings.md](./repo-settings.md#playground-mode)) |
+| Environment `production` | required reviewer (repo owner), branch `main` only, secret `TAG_PUSH_KEY` |
 
 Details: [repo-settings.md](./repo-settings.md), [environment-and-tag-protection.md](./environment-and-tag-protection.md).
 
-Playground mode: no required reviewers and `prevent_self_review` off, so anyone with write access can merge and release.
-For a real team, add reviewers and turn self-review prevention on (research note B6 #2).
+Playground mode: anyone with write access can merge and start a release, but promoting needs a `production` reviewer. `prevent_self_review` is off, so a reviewer may approve their own release.
+For a real team, turn self-review prevention on (research note B6 #2).
 
 ## How to test
 
