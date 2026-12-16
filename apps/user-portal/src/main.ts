@@ -4,3 +4,4 @@ import { banner, footer } from '@poc/ui-kit';
 console.log(banner('User Portal'));
 console.log(formatVersion('user-portal', process.env.APP_VERSION ?? 'dev'));
 console.log(footer('bye'));
+console.log(`started at ${new Date().toISOString()}`);
