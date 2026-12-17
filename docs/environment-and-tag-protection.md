@@ -161,7 +161,6 @@ git push origin :refs/tags/probe/v0.0.0          # rejected as well
 | --- | --- | --- |
 | Repo admin | Edit or disable the ruleset, read nothing (secrets are write-only) | Few admins. Org audit log |
 | Anyone who can merge to `main` | Change a workflow to misuse the key | Required review + CODEOWNERS on `.github/**`, `require_last_push_approval` |
-| Anyone with write | Dispatch Deploy staging / Release (latest) (UI or API) on `main` | Harmless: same plan as after a merge; promote still needs approval. A direct `release.yml` dispatch is skipped (not `github-actions[bot]`) |
-| Anyone with write | Start `release.yml` as `github-actions[bot]` from a workflow on their branch | Soft guard only: it can pick an older build, but prod still needs a reviewer. Required review on `.github/**` closes it |
+| Anyone with write | Dispatch Deploy staging / Release (UI or API) on `main` | Harmless: same plan as after a merge; Release only takes the latest staging build and promote still needs approval |
 | Anyone with write | Merge their own PR without review (playground mode: 0 approvals) | Require 1+ approvals, so code reaches `main` only after review |
 | Anyone with write | Push tags outside `*/v*` (e.g. `foo`) | Harmless: versioning reads only `<app>/v*` |

@@ -145,7 +145,7 @@ export const pickStaging = (stagingTags, version, n) => {
   return latest(stagingTags.filter((t) => (!v || cmp(t.base, v.base) === 0) && (!want || t.n === want)));
 };
 
-// The latest staging build, if it is newer than prod. Used by release-latest.yml.
+// The latest staging build, if it is newer than prod. Used by .github-disabled/release-latest.yml (kept for rollback).
 const planLatest = (app) => {
   const stg = latestStaging(app);
   const prod = latestProd(app);
@@ -159,7 +159,7 @@ const planPrepare = (app, version, n) => {
   if (!stg) throw new Error(`no staging tag for ${app}: ${version || '(latest)'}${n ? `-staging${n}` : ''}`);
   const sha = git('rev-list', '-n', '1', stg.tag); // fails if the tag does not exist
   const prod = latestProd(app);
-  if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`${stg.tag} is not newer than prod ${prod.tag}`);
+  if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`nothing to release: ${stg.tag} is not newer than prod ${prod.tag}`);
   // Changelog = only commits that touch this app, its deps or global files (same scope as the bump).
   const range = prod ? `${prod.tag}..${sha}` : sha;
   const notes = git('log', '--no-merges', '--format=- %s (%h)', range, '--', ...pathsOf(readGraph(), app));
