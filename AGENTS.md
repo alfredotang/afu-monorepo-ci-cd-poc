@@ -43,4 +43,5 @@ node tools/ci/release-plan.mjs staging  # dry-run of the next staging plan
 - `environment: production` goes on the job that holds prod permissions, not on a separate empty job.
 - Do not share a concurrency group between staging and release.
 - Workflow security: top-level `permissions: {}` with per-job grants; pass `${{ }}` values through `env:` and read `"$VAR"` in scripts; pin actions to a commit SHA with the version in a comment; no self-hosted runners.
+- Releases start from `release-latest.yml`, which resolves the version and dispatches `release.yml`; `release.yml` skips runs not started by `github-actions[bot]`. Keep version resolution in `release-plan.mjs latest`.
 - Do not trigger deploys from `on: release` — publishing a release is not an approval.

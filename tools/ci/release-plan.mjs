@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Version + affected planning for the trunk-based release flow (see docs/ci-cd-flow.md).
 //   node tools/ci/release-plan.mjs staging                 -> JSON [{ app, base, tag }] for affected apps
-//   node tools/ci/release-plan.mjs prepare <app> [stgTag]  -> JSON { base, stagingTag, sha, prev, notes }
+//   node tools/ci/release-plan.mjs latest <app>                -> JSON { version, staging, stagingTag } to release
+//   node tools/ci/release-plan.mjs prepare <app> [version] [n] -> JSON { base, stagingTag, sha, prev, notes }
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -74,7 +75,8 @@ const latest = (tags) =>
   tags.sort((a, b) => cmp(b.base, a.base) || (b.n ?? 0) - (a.n ?? 0))[0] ?? null;
 
 const latestProd = (app) => latest(appTags(app).filter((t) => t.n === null));
-const latestStaging = (app) => latest(appTags(app).filter((t) => t.n !== null));
+const latestStagingAll = (app) => appTags(app).filter((t) => t.n !== null);
+const latestStaging = (app) => latest(latestStagingAll(app));
 
 const readGraph = () => {
   const file = join(mkdtempSync(join(tmpdir(), 'nx-graph-')), 'graph.json');
@@ -133,9 +135,28 @@ const planStaging = () => {
   return out;
 };
 
-const planPrepare = (app, input) => {
-  const stg = input ? parseTag(input.includes('/') ? input : `${app}/${input}`) : latestStaging(app);
-  if (!stg || stg.app !== app || stg.n === null) throw new Error(`no staging tag for ${app}: ${input ?? '(latest)'}`);
+// Which staging build to release. version = 'v1.4.0' (or a full 'v1.4.0-staging2'), n = staging
+// number; both empty = the latest staging build, version alone = its latest staging build.
+export const pickStaging = (stagingTags, version, n) => {
+  const v = version ? parseTag(`x/${version.startsWith('v') ? version : `v${version}`}`) : null;
+  if (version && !v) throw new Error(`bad version: ${version}`);
+  if (n && !v) throw new Error('staging number needs a version');
+  const want = n ? +n : v?.n;
+  return latest(stagingTags.filter((t) => (!v || cmp(t.base, v.base) === 0) && (!want || t.n === want)));
+};
+
+// The latest staging build, if it is newer than prod. Used by release-latest.yml.
+const planLatest = (app) => {
+  const stg = latestStaging(app);
+  const prod = latestProd(app);
+  if (!stg) throw new Error(`no staging build for ${app}`);
+  if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`nothing to release: ${app} latest staging ${stg.tag} is already prod ${prod.tag}`);
+  return { version: fmt(stg.base), staging: stg.n, stagingTag: stg.tag };
+};
+
+const planPrepare = (app, version, n) => {
+  const stg = pickStaging(latestStagingAll(app), version, n);
+  if (!stg) throw new Error(`no staging tag for ${app}: ${version || '(latest)'}${n ? `-staging${n}` : ''}`);
   const sha = git('rev-list', '-n', '1', stg.tag); // fails if the tag does not exist
   const prod = latestProd(app);
   if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`${stg.tag} is not newer than prod ${prod.tag}`);
@@ -146,10 +167,11 @@ const planPrepare = (app, input) => {
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [cmd, app, input] = process.argv.slice(2);
-  const result = cmd === 'staging' ? planStaging() : cmd === 'prepare' ? planPrepare(app, input) : null;
+  const [cmd, app, version, n] = process.argv.slice(2);
+  const plans = { staging: () => planStaging(), latest: () => planLatest(app), prepare: () => planPrepare(app, version, n) };
+  const result = plans[cmd]?.();
   if (!result) {
-    console.error('usage: release-plan.mjs staging | prepare <app> [stagingTag]');
+    console.error('usage: release-plan.mjs staging | latest <app> | prepare <app> [version] [n]');
     process.exit(2);
   }
   console.log(JSON.stringify(result));
