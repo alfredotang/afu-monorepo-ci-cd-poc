@@ -51,8 +51,14 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "$IMAGE:${STG#*/}" --format '{{json .Manifest}}' | jq -r .digest)
           test -n "$DIGEST" && test "$DIGEST" != null
 
+          {
+            echo "## What's changed in $APP"
+            jq -r '.notes | if . == "" then "- (no app changes)" else . end' <<<"$PLAN"
+            echo
+            echo "**Full diff**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/${PREV:-$SHA~1}...$SHA"
+          } > notes.md
           gh release create "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft --target "$SHA" \
-            --title "$APP $BASE" --generate-notes --latest=false ${PREV:+--notes-start-tag "$PREV"}
+            --title "$APP $BASE" --notes-file notes.md --latest=false
 
           {
             echo "base=$BASE"; echo "sha=$SHA"; echo "image=$IMAGE"; echo "digest=$DIGEST"
@@ -63,6 +69,8 @@ jobs:
             echo "- image: \`$IMAGE@$DIGEST\`"
             echo "- previous prod: ${PREV:-none}"
             echo "- draft: $(gh release view "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --json url -q .url)"
+            echo
+            cat notes.md
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The approval gate sits on the job that holds prod permissions, not on a separate empty job.

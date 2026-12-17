@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Version + affected planning for the trunk-based release flow (see docs/ci-cd-flow.md).
 //   node tools/ci/release-plan.mjs staging                 -> JSON [{ app, base, tag }] for affected apps
-//   node tools/ci/release-plan.mjs prepare <app> [stgTag]  -> JSON { base, stagingTag, sha, prev }
+//   node tools/ci/release-plan.mjs prepare <app> [stgTag]  -> JSON { base, stagingTag, sha, prev, notes }
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -109,7 +109,10 @@ const planPrepare = (app, input) => {
   const sha = git('rev-list', '-n', '1', stg.tag); // fails if the tag does not exist
   const prod = latestProd(app);
   if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`${stg.tag} is not newer than prod ${prod.tag}`);
-  return { base: fmt(stg.base), stagingTag: stg.tag, sha, prev: prod?.tag ?? '' };
+  // Changelog = only commits that touch this app, its deps or global files (same scope as the bump).
+  const range = prod ? `${prod.tag}..${sha}` : sha;
+  const notes = git('log', '--no-merges', '--format=- %s (%h)', range, '--', ...pathsOf(readGraph(), app));
+  return { base: fmt(stg.base), stagingTag: stg.tag, sha, prev: prod?.tag ?? '', notes };
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
