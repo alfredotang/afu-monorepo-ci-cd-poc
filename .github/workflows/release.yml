@@ -1,26 +1,17 @@
 name: Release
-# Started only by release-latest.yml ("Release (latest)"), which resolves the version first, so the
-# title always shows the real prod version. run-name is fixed at dispatch and cannot be resolved here.
-run-name: Release ${{ inputs.app }} ${{ inputs.version }} (by ${{ inputs.requested_by }})
+# Releases the app's latest staging build; nothing to type, so nobody picks the wrong build.
+# run-name is fixed at dispatch, before prepare resolves the version, so the title has no version:
+# the promote job name and the prepare summary show it.
+# The earlier two-workflow setup (version in the title, manual version input) is kept in
+# .github-disabled/ for rollback; see .github-disabled/README.md.
+run-name: Release ${{ inputs.app }} (latest staging)
 
-# Manual runs are disabled for now: typing a version by hand picks the wrong build too easily.
-# `prepare` skips every run not started by github-actions[bot]. To allow picking an older build by
-# hand again, drop that actor check and make version/staging/requested_by optional.
 on:
   workflow_dispatch:
     inputs:
       app:
         type: choice
         options: [user-portal, supervisor-portal]
-      version:
-        description: Set by "Release (latest)". Do not run this workflow by hand.
-        required: true
-      staging:
-        description: Set by "Release (latest)". Staging build number N.
-        required: true
-      requested_by:
-        description: Set by "Release (latest)". Who asked for the release.
-        required: true
 
 permissions: {}
 
@@ -32,9 +23,8 @@ jobs:
   # No production access here. Locks the candidate (tag, commit, digest) BEFORE approval,
   # so merges that land while waiting for a reviewer can never ride along.
   prepare:
-    # Only main's code may run here, and only when started by release-latest.yml (GITHUB_TOKEN ->
-    # github-actions[bot]); a manual or branch dispatch skips every job.
-    if: github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]'
+    # Only main's code may run here; a dispatch on another branch skips every job.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write # create draft release
@@ -63,12 +53,10 @@ jobs:
       - id: pick
         env:
           APP: ${{ inputs.app }}
-          VERSION: ${{ inputs.version }}
-          STAGING_N: ${{ inputs.staging }}
-          REQUESTED_BY: ${{ inputs.requested_by }}
+          REQUESTED_BY: ${{ github.actor }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          PLAN=$(node tools/ci/release-plan.mjs prepare "$APP" "$VERSION" "$STAGING_N")
+          PLAN=$(node tools/ci/release-plan.mjs prepare "$APP")
           BASE=$(jq -r .base <<<"$PLAN"); STG=$(jq -r .stagingTag <<<"$PLAN")
           SHA=$(jq -r .sha <<<"$PLAN"); PREV=$(jq -r .prev <<<"$PLAN")
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/$APP"

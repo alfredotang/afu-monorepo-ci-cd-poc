@@ -1,0 +1,166 @@
+name: Release
+# Started only by release-latest.yml ("Release (latest)"), which resolves the version first, so the
+# title always shows the real prod version. run-name is fixed at dispatch and cannot be resolved here.
+run-name: Release ${{ inputs.app }} ${{ inputs.version }} (by ${{ inputs.requested_by }})
+
+# Manual runs are disabled for now: typing a version by hand picks the wrong build too easily.
+# `prepare` skips every run not started by github-actions[bot]. To allow picking an older build by
+# hand again, drop that actor check and make version/staging/requested_by optional.
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        type: choice
+        options: [user-portal, supervisor-portal]
+      version:
+        description: Set by "Release (latest)". Do not run this workflow by hand.
+        required: true
+      staging:
+        description: Set by "Release (latest)". Staging build number N.
+        required: true
+      requested_by:
+        description: Set by "Release (latest)". Who asked for the release.
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.app }}
+  cancel-in-progress: false
+
+jobs:
+  # No production access here. Locks the candidate (tag, commit, digest) BEFORE approval,
+  # so merges that land while waiting for a reviewer can never ride along.
+  prepare:
+    # Only main's code may run here, and only when started by release-latest.yml (GITHUB_TOKEN ->
+    # github-actions[bot]); a manual or branch dispatch skips every job.
+    if: github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create draft release
+      packages: read
+    outputs:
+      base: ${{ steps.pick.outputs.base }}
+      sha: ${{ steps.pick.outputs.sha }}
+      image: ${{ steps.pick.outputs.image }}
+      digest: ${{ steps.pick.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # release-plan reads the nx graph to scope the changelog to the app.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: pick
+        env:
+          APP: ${{ inputs.app }}
+          VERSION: ${{ inputs.version }}
+          STAGING_N: ${{ inputs.staging }}
+          REQUESTED_BY: ${{ inputs.requested_by }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PLAN=$(node tools/ci/release-plan.mjs prepare "$APP" "$VERSION" "$STAGING_N")
+          BASE=$(jq -r .base <<<"$PLAN"); STG=$(jq -r .stagingTag <<<"$PLAN")
+          SHA=$(jq -r .sha <<<"$PLAN"); PREV=$(jq -r .prev <<<"$PLAN")
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/$APP"
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE:${STG#*/}" --format '{{json .Manifest}}' | jq -r .digest)
+          test -n "$DIGEST" && test "$DIGEST" != null
+
+          {
+            echo "## What's changed in $APP"
+            jq -r '.notes | if . == "" then "- (no app changes)" else . end' <<<"$PLAN"
+            echo
+            echo "**Full diff**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/${PREV:-$SHA~1}...$SHA"
+          } > notes.md
+          # No --target: GITHUB_TOKEN gets HTTP 403 when the target commit's workflow files differ
+          # from main (e.g. a staging build from before a workflow change). The draft needs no
+          # commit: promote pushes the tag on $SHA first, and publishing then uses that tag.
+          gh release create "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "$APP $BASE" --notes-file notes.md --latest=false
+
+          {
+            echo "base=$BASE"; echo "sha=$SHA"; echo "image=$IMAGE"; echo "digest=$DIGEST"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release candidate $APP/$BASE"
+            echo "- from: \`$STG\` ($SHA)"
+            echo "- image: \`$IMAGE@$DIGEST\`"
+            echo "- previous prod: ${PREV:-none}"
+            echo "- requested by: @$REQUESTED_BY"
+            echo "- draft: $(gh release view "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --json url -q .url)"
+            echo
+            cat notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The approval gate sits on the job that holds prod permissions, not on a separate empty job.
+  promote:
+    name: promote ${{ inputs.app }}/${{ needs.prepare.outputs.base }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write # publish release
+      packages: write # add prod tag to image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Deploy key: the only actor the tag ruleset lets create <app>/v* tags (docs/environment-and-tag-protection.md).
+          ssh-key: ${{ secrets.TAG_PUSH_KEY }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          APP: ${{ inputs.app }}
+          BASE: ${{ needs.prepare.outputs.base }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Promote by digest: no rebuild, and an overwritten staging tag cannot swap the image.
+          docker buildx imagetools create -t "$IMAGE:$BASE" "$IMAGE@$DIGEST"
+          # Push the prod tag first, then publish, so the release attaches to an existing tag.
+          git tag "$APP/$BASE" "$SHA"
+          git push origin "refs/tags/$APP/$BASE"
+          gh release edit "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft=false
+          {
+            echo "### Released $APP/$BASE"
+            echo "- image: \`$IMAGE:$BASE\` = \`$DIGEST\`"
+            echo "- GitOps (simulated): apps/$APP newTag=$BASE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Releasing an older staging build (e.g. staging1 while staging2/3 exist) closes the round with
+  # unreleased changes left on main. Re-plan staging now so they get a new version without waiting for a PR.
+  refresh-staging:
+    needs: promote
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  cleanup:
+    needs: [prepare, promote]
+    if: always() && needs.prepare.result == 'success' && needs.promote.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          TAG: ${{ inputs.app }}/${{ needs.prepare.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes

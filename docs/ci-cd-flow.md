@@ -69,7 +69,7 @@ flowchart TD
   main --> plan["deploy.yml: detect<br/>nx affected vs each project's own tag<br/>compute next version"]
   plan --> build["build-{project}<br/>nx build → docker push GHCR"]
   build --> stgtag["staging-deploy-{project}<br/>git tag app/vX.Y.Z-stagingN<br/>(only after push succeeded)"]
-  stgtag -.->|QA verifies on staging| rel["release-latest.yml (manual, app only)<br/>→ release.yml with version + staging N"]
+  stgtag -.->|QA verifies on staging| rel["release.yml (manual, app only)<br/>latest staging build"]
   rel --> prep["prepare (no prod access)<br/>lock tag + sha + digest<br/>draft GitHub Release"]
   prep --> gate{"environment: production<br/>required reviewer"}
   gate -->|approve| promote["promote<br/>imagetools create :vX.Y.Z from digest<br/>git tag app/vX.Y.Z<br/>publish Release"]
@@ -86,8 +86,7 @@ flowchart TD
 | `.github/workflows/deploy.yml` | push `main`, `workflow_dispatch` | `detect` → `build-<project>` → `staging-deploy-<project>` |
 | `.github/workflows/_build-image.yml` | `workflow_call` | nx build + bake + push to GHCR; outputs image + digest. No environment |
 | `.github/workflows/_staging-deploy.yml` | `workflow_call` | `environment: staging`: push the staging tag with `TAG_PUSH_KEY`, GitOps (simulated) |
-| `.github/workflows/release-latest.yml` | `workflow_dispatch` (app) | `latest`: resolves the app's latest staging build, starts `release.yml` with `version`, `staging`, `requested_by` |
-| `.github/workflows/release.yml` | `workflow_dispatch` from `release-latest.yml` only (actor `github-actions[bot]`) | `prepare` → `promote` (approval) → `refresh-staging`, or `cleanup` on reject/fail |
+| `.github/workflows/release.yml` | `workflow_dispatch` (app) | latest staging build: `prepare` → `promote` (approval) → `refresh-staging`, or `cleanup` on reject/fail |
 
 ### Staging (`deploy.yml`)
 
@@ -157,7 +156,7 @@ flowchart TD
   new["new project"] --> force["FORCE_PATHS entry<br/>tools/ci/release-plan.mjs<br/>(plan fails without one)"]
   force --> out["detect output<br/>{p}: steps.detect.outputs.{p}"]
   out --> kind{"how is it shipped?"}
-  kind -->|"container image,<br/>versioned"| img["bake target in docker-bake.hcl<br/>build-{p} uses _build-image.yml<br/>staging-deploy-{p} uses _staging-deploy.yml<br/>add {p} to the app options of<br/>release-latest.yml and release.yml"]
+  kind -->|"container image,<br/>versioned"| img["bake target in docker-bake.hcl<br/>build-{p} uses _build-image.yml<br/>staging-deploy-{p} uses _staging-deploy.yml<br/>add {p} to the app options of release.yml"]
   kind -->|"anything else<br/>(storybook, library, ...)"| own["own build-{p} / deploy-{p} jobs<br/>gated on needs.detect.outputs.{p}<br/>own reusable workflow if shared"]
 ```
 
@@ -171,7 +170,7 @@ sequenceDiagram
   actor Rev as Reviewer
   participant Pro as promote
   participant GH as GitHub Release
-  QA->>Prep: Release (latest) → run (app, version, staging N)
+  QA->>Prep: run (app) → latest staging build
   Prep->>Prep: lock staging tag, sha, image digest
   Prep->>GH: draft release with app-scoped notes (no git tag yet)
   Prep->>Gate: promote waits
@@ -252,7 +251,7 @@ gitGraph TB:
   commit id: "fix C (HEAD)" type: HIGHLIGHT tag: "v1.0.1-staging3, then v1.0.2-staging1 (B + C)"
 ```
 
-1. Release staging1 (possible only while it was the latest build, or with manual runs re-enabled, see the top of `release.yml`). The prod tag `v1.0.1` goes on staging1's commit and image.
+1. Release staging1 (possible only while it was the latest build, or with the manual workflow restored from `.github-disabled/`). The prod tag `v1.0.1` goes on staging1's commit and image.
 2. `staging2` / `staging3` can no longer be released, because their base `v1.0.1` is not newer than prod. Their names are misleading: the code in them is **not** in `v1.0.1`.
 3. `refresh-staging` re-runs `deploy.yml`. The round is closed, so `detect` diffs HEAD against the prod tag, sees B + C, and builds `v1.0.2-staging1` (or `v1.1.0` if B/C has a `feat`) from HEAD.
 4. QA verifies `v1.0.2-staging1` and releases it as usual.
@@ -300,7 +299,7 @@ git fetch --tags
 git tag -l 'user-portal/v*' --sort=-v:refname   # first without -staging = prod
 pnpm exec nx show projects --affected --base=user-portal/v1.0.0-staging1
 node tools/ci/release-plan.mjs staging          # what the next push would build
-gh workflow run release-latest.yml -f app=user-portal
+gh workflow run release.yml -f app=user-portal
 ```
 
 ## POC results (2026-12-16)
