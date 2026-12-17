@@ -129,6 +129,15 @@ Both tagging jobs check out with the key, so `git push` goes over SSH as the dep
 | `deploy.yml` → `build-staging` | `staging` | `<app>/vX.Y.Z-stagingN` after the image push |
 | `release.yml` → `promote` | `production` | `<app>/vX.Y.Z` after approval |
 
+`plan` (deploy) and `prepare` (release) also check `github.ref == 'refs/heads/main'`, so a
+manual or API dispatch on another branch skips every job and runs no branch code. The
+environments' `main`-only policy already blocked the key there; the guard also stops `prepare`
+from running branch code with `contents: write`.
+
+So every version tag points at code that reached `main` through a PR. Triggering a workflow by
+hand only re-runs the plan on `main`: it tags nothing unless an app has unbuilt changes, and those
+changes are already on `main`.
+
 Draft and published releases still use `GITHUB_TOKEN`. A draft creates no tag, and the release is published only after the tag exists.
 
 ## Verify
@@ -152,4 +161,6 @@ git push origin :refs/tags/probe/v0.0.0          # rejected as well
 | --- | --- | --- |
 | Repo admin | Edit or disable the ruleset, read nothing (secrets are write-only) | Few admins. Org audit log |
 | Anyone who can merge to `main` | Change a workflow to misuse the key | Required review + CODEOWNERS on `.github/**`, `require_last_push_approval` |
+| Anyone with write | Dispatch Deploy staging / Release (UI or API) on `main` | Harmless: same plan as after a merge; promote still needs approval |
+| Anyone with write | Merge their own PR without review (playground mode: 0 approvals) | Require 1+ approvals, so code reaches `main` only after review |
 | Anyone with write | Push tags outside `*/v*` (e.g. `foo`) | Harmless: versioning reads only `<app>/v*` |
