@@ -1,7 +1,8 @@
 name: Release
-# Shown in the runs list. The exact version is only known after `prepare` resolves the staging
-# tag, so an empty input shows "latest staging"; the summary has the resolved version.
-run-name: Release ${{ inputs.app }} ${{ inputs.staging_tag || '(latest staging)' }}
+# Shown in the runs list. The prod version is the staging tag without -stagingN, which is why the
+# input is split into version + staging number. An empty version is only resolved by `prepare`,
+# so the title says "(latest)"; the promote job name then shows the resolved version.
+run-name: Release ${{ inputs.app }} ${{ inputs.version || '(latest)' }}
 
 on:
   workflow_dispatch:
@@ -9,8 +10,11 @@ on:
       app:
         type: choice
         options: [user-portal, supervisor-portal]
-      staging_tag:
-        description: Staging tag to release, e.g. v1.2.0-staging2 (empty = latest staging build)
+      version:
+        description: Version to release, e.g. v1.4.0 (empty = latest staging build)
+        required: false
+      staging:
+        description: Staging build number N of that version, e.g. 2 for v1.4.0-staging2 (empty = latest)
         required: false
 
 permissions: {}
@@ -53,10 +57,11 @@ jobs:
       - id: pick
         env:
           APP: ${{ inputs.app }}
-          INPUT_STG: ${{ inputs.staging_tag }}
+          VERSION: ${{ inputs.version }}
+          STAGING_N: ${{ inputs.staging }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          PLAN=$(node tools/ci/release-plan.mjs prepare "$APP" ${INPUT_STG:+"$INPUT_STG"})
+          PLAN=$(node tools/ci/release-plan.mjs prepare "$APP" "$VERSION" "$STAGING_N")
           BASE=$(jq -r .base <<<"$PLAN"); STG=$(jq -r .stagingTag <<<"$PLAN")
           SHA=$(jq -r .sha <<<"$PLAN"); PREV=$(jq -r .prev <<<"$PLAN")
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/$APP"

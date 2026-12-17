@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bumpOf, diffRef, forcePathsOf, nextStaging, parseTag } from './release-plan.mjs';
+import { bumpOf, diffRef, forcePathsOf, nextStaging, parseTag, pickStaging } from './release-plan.mjs';
 
 const t = parseTag;
 
@@ -37,4 +37,16 @@ test('diffRef', () => {
 test('forcePathsOf', () => {
   assert.ok(forcePathsOf('user-portal').includes('docker-bake.hcl'));
   assert.throws(() => forcePathsOf('new-app'), /no FORCE_PATHS entry/);
+});
+
+test('pickStaging', () => {
+  const tags = ['a/v1.4.0-staging1', 'a/v1.4.0-staging3', 'a/v1.4.0-staging2', 'a/v1.5.0-staging1'].map(t);
+  const pick = (v, n) => pickStaging([...tags], v, n)?.tag ?? null;
+  assert.equal(pick('', ''), 'a/v1.5.0-staging1'); // latest overall
+  assert.equal(pick('v1.4.0', ''), 'a/v1.4.0-staging3'); // latest of that version
+  assert.equal(pick('1.4.0', '1'), 'a/v1.4.0-staging1'); // exact build, v optional
+  assert.equal(pick('v1.4.0-staging2', ''), 'a/v1.4.0-staging2'); // full tag still works
+  assert.equal(pick('v1.6.0', ''), null);
+  assert.throws(() => pickStaging(tags, '', '2'), /needs a version/);
+  assert.throws(() => pickStaging(tags, 'nope', ''), /bad version/);
 });
