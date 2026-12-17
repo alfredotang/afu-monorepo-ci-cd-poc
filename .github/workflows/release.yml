@@ -94,10 +94,14 @@ jobs:
     name: promote ${{ inputs.app }}/${{ needs.prepare.outputs.base }}
     needs: prepare
     runs-on: ubuntu-latest
-    environment: production
+    environment:
+      name: production
+      # Each entry in the production deployment history links to the Release it shipped.
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ inputs.app }}/${{ needs.prepare.outputs.base }}
     permissions:
       contents: write # publish release
       packages: write # add prod tag to image
+      actions: read # read who approved this run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,9 +132,17 @@ jobs:
           # Push the prod tag first, then publish, so the release attaches to an existing tag.
           git tag "$APP/$BASE" "$SHA"
           git push origin "refs/tags/$APP/$BASE"
-          gh release edit "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft=false
+
+          # The approval is done before this job starts, so the run's approvals name the reviewer.
+          APPROVERS=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq '[.[] | select(.state == "approved") | "@\(.user.login)" + (if .comment != "" then " (\"\(.comment)\")" else "" end)] | join(", ")')
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          RECORD="**Approved by** ${APPROVERS:-unknown} · **requested by** @$GITHUB_TRIGGERING_ACTOR · [release run]($RUN_URL)"
+          { echo "$RECORD"; echo; gh release view "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --json body -q .body; } > notes.md
+          gh release edit "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --draft=false
           {
             echo "### Released $APP/$BASE"
+            echo "- $RECORD"
             echo "- image: \`$IMAGE:$BASE\` = \`$DIGEST\`"
             echo "- GitOps (simulated): apps/$APP newTag=$BASE"
           } >> "$GITHUB_STEP_SUMMARY"

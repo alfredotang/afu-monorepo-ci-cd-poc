@@ -202,6 +202,26 @@ its dependencies or the global files: the same scope as the version bump. Releas
 `supervisor-portal` does not list a PR that only changed `user-portal`. A **Full diff** link
 compares the two tags.
 
+### Who released what
+
+The Actions run list cannot show it: the run title is fixed before the version is known, and it
+names who started the run, not who approved it. So `promote` records it where it can be searched:
+
+```mermaid
+flowchart LR
+  appr["reviewer approves<br/>Review deployments"] --> pro["promote starts"]
+  pro -->|"GET /actions/runs/{id}/approvals"| rec["Approved by @reviewer (comment)<br/>requested by @user · release run link"]
+  rec --> body["Release body, above the changelog<br/>Releases page: search the app name"]
+  rec --> sum["promote job summary"]
+  pro --> env["environment url<br/>Deployments → production entry<br/>links to the Release"]
+```
+
+| Want to know | Look at |
+| --- | --- |
+| Which versions of an app shipped, who approved and who asked | Releases page, search `user-portal` (or `gh release list`); each body starts with `Approved by … · requested by …` |
+| Prod deploy history in order | Repo home → **Deployments → production**; each entry links to its Release |
+| Whether a release run finished or is stuck | Actions → Release, titled `Release <app>` |
+
 ## Versioning
 
 Tags: `<app>/vX.Y.Z-stagingN` (staging build), `<app>/vX.Y.Z` (prod).
