@@ -1,4 +1,7 @@
 name: Release
+# Shown in the runs list. The exact version is only known after `prepare` resolves the staging
+# tag, so an empty input shows "latest staging"; the summary has the resolved version.
+run-name: Release ${{ inputs.app }} ${{ inputs.staging_tag || '(latest staging)' }}
 
 on:
   workflow_dispatch:
@@ -82,6 +85,7 @@ jobs:
 
   # The approval gate sits on the job that holds prod permissions, not on a separate empty job.
   promote:
+    name: promote ${{ inputs.app }}/${{ needs.prepare.outputs.base }}
     needs: prepare
     runs-on: ubuntu-latest
     environment: production

@@ -162,7 +162,7 @@ sequenceDiagram
 
 1. Go to **Actions → Release → Run workflow**.
 2. Pick the **app**. Optionally enter a **staging tag**, such as `v1.0.0-staging3`. Leave it empty to use the latest staging build.
-3. Open the run. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
+3. Open the run, listed as `Release <app> <staging tag or (latest staging)>`. Once `prepare` finishes, the waiting job is named `promote <app>/vX.Y.Z` with the resolved version. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
 4. A `production` reviewer clicks **Review deployments**, ticks **production**, then chooses **Approve and deploy** or **Reject**. Reviewers get an email or GitHub notification.
 5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
 
