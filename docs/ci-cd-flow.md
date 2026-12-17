@@ -97,7 +97,7 @@ sequenceDiagram
   participant GH as GitHub Release
   QA->>Prep: run (app, staging_tag?)
   Prep->>Prep: lock staging tag, sha, image digest
-  Prep->>GH: draft release (no git tag yet)
+  Prep->>GH: draft release with app-scoped notes (no git tag yet)
   Prep->>Gate: promote waits
   Gate->>Rev: notify
   alt approve
@@ -114,6 +114,16 @@ sequenceDiagram
 
 The candidate is locked **before** approval, so merges that land while waiting for a reviewer
 never ride along to prod (research note C7).
+
+### Release notes
+
+The approval dialog itself cannot show custom content, so `prepare` writes the changelog to the
+run summary, on the same page as **Review deployments**, and uses it as the draft Release body.
+
+It lists only commits between the previous prod tag and the locked commit that touch the app,
+its dependencies or the global files: the same scope as the version bump. Releasing
+`supervisor-portal` does not list a PR that only changed `user-portal`. A **Full diff** link
+compares the two tags.
 
 ## Versioning
 
@@ -237,5 +247,4 @@ releases with the deploy GitHub App token, granted `workflows: write` (research 
 
 - Separate prod credentials (WIF attribute conditions) — research note C12 #1.
 - A GitHub App instead of the deploy key for tagging ([environment-and-tag-protection.md](./environment-and-tag-protection.md#why-not-just-github_token)).
-- Per-app release notes (`actions/labeler` + `release-<app>.yml`); notes currently list every PR in range.
 - Hotfix from a non-`main` commit (C11).

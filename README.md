@@ -162,7 +162,7 @@ sequenceDiagram
 
 1. Go to **Actions → Release → Run workflow**.
 2. Pick the **app**. Optionally enter a **staging tag**, such as `v1.0.0-staging3`. Leave it empty to use the latest staging build.
-3. Open the run. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest and a link to the draft Release. Check the draft's release notes.
+3. Open the run. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
 4. A `production` reviewer clicks **Review deployments**, ticks **production**, then chooses **Approve and deploy** or **Reject**. Reviewers get an email or GitHub notification.
 5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
 
@@ -196,6 +196,7 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | How are the `staging` / `production` environments set up? | Both allow `main` only and hold the tag key. `production` also needs a reviewer | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
 | Why can I merge my own PR without a review? | Playground mode: `main` requires a PR and `quality-check`, but 0 approvals | [repo-settings.md](./docs/repo-settings.md#why-can-the-author-merge-their-own-pr) |
 | Where do I allow merge commits or rebase instead of squash? | Both in Settings → General and in the `main-protect` ruleset. It changes how versions are computed | [repo-settings.md](./docs/repo-settings.md#merge-methods) |
+| Can the approval screen show a changelog? | The dialog itself can't. The `prepare` summary on the same run page lists the commits that touch this app since its last prod tag, and the draft Release uses the same notes | [ci-cd-flow.md](./docs/ci-cd-flow.md#release-notes) |
 | What if someone merges while a release waits for approval? | Nothing ships with it. The candidate (tag, commit, digest) is locked before approval | [ci-cd-flow.md](./docs/ci-cd-flow.md#release-releaseyml) |
 | I released `v1.0.1-staging1`, but `staging2` / `staging3` already exist. What happens to them? | They can't be released, because `v1.0.1` is now prod. After the release, `refresh-staging` rebuilds HEAD as a new round (`v1.0.2-staging1`, or `v1.1.0` if they contain a `feat`) that includes their changes. Release that one next | [ci-cd-flow.md](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
 | The first PR after a release was a `fix`, a later one a `feat`. Is the round stuck on patch? | No. Every build recomputes the bump from all commits since the last prod tag, so `v1.0.1-staging2` is followed by `v1.1.0-staging1`. A later `fix` keeps `v1.1.0` | [ci-cd-flow.md](./docs/ci-cd-flow.md#fix-first-feat-later) |
