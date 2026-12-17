@@ -192,6 +192,22 @@ sequenceDiagram
 The candidate is locked **before** approval, so merges that land while waiting for a reviewer
 never ride along to prod (research note C7).
 
+#### Someone merges while a release is running
+
+Deploy staging and Release use different concurrency groups, so the merge's staging build runs
+right away, in parallel. What it does to the release depends on the file it changes:
+
+| Merge lands … | Effect on the running release |
+| --- | --- |
+| while `promote` waits for approval, app code | None. Prod gets the locked staging build. The merge's build gets the next staging number of the same version (e.g. `v1.0.1-staging2`), which becomes unreleasable once `v1.0.1` is prod. `refresh-staging` then builds HEAD as `v1.0.2-staging1` (or `v1.1.0`), the same as in [Releasing an older staging build](#releasing-an-older-staging-build) |
+| while `promote` runs, app code | Same. `promote` only uses the locked tag, sha and digest. The two runs push different tag names, so they never collide |
+| before `promote` starts, `.github/workflows/**` | `promote` stops before tagging anything with `built before a workflow change`, and `cleanup` deletes the draft. GitHub would refuse the tag anyway (GH013). The merge rebuilds every app, so release that new build |
+| during `promote`'s few seconds, `.github/workflows/**` | Possible but unlikely: the GHCR `:vX.Y.Z` tag is created, then the git tag push fails. Run Release again on the new build; it overwrites `:vX.Y.Z` |
+
+`promote` compares with `origin/main` (fetched when the job starts, after approval), not `HEAD`.
+`HEAD` is `main` as it was at dispatch, so a workflow change merged during the wait would slip past
+the check and fail later at the tag push.
+
 ### Release notes
 
 The approval dialog itself cannot show custom content, so `prepare` writes the changelog to the
