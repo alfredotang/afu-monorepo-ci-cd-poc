@@ -69,7 +69,10 @@ jobs:
             echo
             echo "**Full diff**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/${PREV:-$SHA~1}...$SHA"
           } > notes.md
-          gh release create "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft --target "$SHA" \
+          # No --target: GITHUB_TOKEN gets HTTP 403 when the target commit's workflow files differ
+          # from main (e.g. a staging build from before a workflow change). The draft needs no
+          # commit: promote pushes the tag on $SHA first, and publishing then uses that tag.
+          gh release create "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --draft \
             --title "$APP $BASE" --notes-file notes.md --latest=false
 
           {

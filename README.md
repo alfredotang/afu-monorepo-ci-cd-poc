@@ -206,8 +206,9 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | Where is the Docker image defined? | `docker-bake.hcl`, one target per app. CI runs `docker buildx bake <app> --push` | [ci-cd-flow.md](./docs/ci-cd-flow.md#images-docker-bakehcl) |
 | What does `nx affected` compare against? | Each app's own latest tag (staging tag in an open round, prod tag right after a release), not the previous commit. So a cancelled or skipped run never drops a change | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
 | How is the next version decided? | From commit types since the app's last prod tag: `feat` gives minor, `!` gives major, anything else gives patch | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
+| Release failed with `... is not newer than prod`. Why? | That app has nothing new to release: its latest staging build is already in prod. Merge a change to the app first | [Releasing an older staging build](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
 | Which version is in prod right now? | The newest `<app>/vX.Y.Z` tag without `-staging`, or the Releases page | [How to release](#from-the-cli) |
-| Why did a release fail with HTTP 403? | `GITHUB_TOKEN` cannot create a release on a commit whose workflow files differ from `main` | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
+| Why did a release fail with HTTP 403? | `GITHUB_TOKEN` cannot create a release targeting a commit whose workflow files differ from `main`. Fixed: the draft is created without a target, and publishing attaches it to the tag `promote` pushed on the locked commit | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
 
 ## Local development
 

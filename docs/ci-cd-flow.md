@@ -263,8 +263,12 @@ gh workflow run release.yml -f app=user-portal -f staging_tag=v1.0.0-staging1
 
 Finding: `GITHUB_TOKEN` could not create a release on a commit whose `.github/workflows/*`
 differ from `main` (HTTP 403). Releasing `supervisor-portal/v1.0.0-staging1`, built before
-PR #1 changed the workflows, failed in `prepare`. The real setup should create tags and
-releases with the deploy GitHub App token, granted `workflows: write` (research note C12 #4).
+PR #1 changed the workflows, failed in `prepare`. It hit again on 2026-12-17: `user-portal/v1.5.0-staging1`
+was built before PR #29 changed `release.yml`.
+
+Fixed by creating the draft **without** `--target`. The draft needs no commit: `promote` pushes
+`<app>/vX.Y.Z` on the locked SHA with the deploy key first, and publishing the draft then attaches
+it to that existing tag. (Alternative: a GitHub App token with `workflows: write`, research note C12 #4.)
 
 ## Not in this POC
 
