@@ -7,3 +7,4 @@ console.log(footer('bye'));
 console.log(`started at ${new Date().toISOString()}`);
 console.log(`node ${process.version}`);
 console.log(`platform ${process.platform}/${process.arch}`);
+console.log(`pid ${process.pid}`);
