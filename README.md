@@ -57,7 +57,8 @@ flowchart TD
   main --> plan["Deploy staging: plan<br/>nx affected vs each app's latest staging tag<br/>compute next version"]
   plan --> build["build-staging (per affected app)<br/>nx build → push image to GHCR"]
   build --> stg["CI creates tag app/vX.Y.Z-stagingN<br/>(only after the image push succeeds)"]
-  stg -.->|QA verifies on staging| rel["Release workflow (manual)<br/>choose app + staging tag"]
+  stg -.->|QA verifies on staging| launch["Release (latest) (manual)<br/>choose app only<br/>resolves latest staging vX.Y.Z + N"]
+  launch --> rel["Release<br/>titled Release app vX.Y.Z"]
   rel --> prep["prepare (no prod access)<br/>lock tag, commit, image digest<br/>create draft GitHub Release"]
   prep --> gate{"environment: production<br/>required reviewer"}
   gate -->|approve| promote["promote<br/>tag the locked digest as :vX.Y.Z<br/>CI creates tag app/vX.Y.Z<br/>publish the Release"]
@@ -69,7 +70,8 @@ flowchart TD
 | --- | --- | --- |
 | [`ci.yml`](./.github/workflows/ci.yml) | PR to `main` | `quality-check`: runs the version-logic tests and `nx affected -t build` |
 | [`deploy.yml`](./.github/workflows/deploy.yml) | push to `main`, manual, after a release | Builds each affected app, pushes the image, creates a staging tag |
-| [`release.yml`](./.github/workflows/release.yml) | manual | `prepare` → approval → `promote` → `refresh-staging`, or `cleanup` on reject |
+| [`release-latest.yml`](./.github/workflows/release-latest.yml) "Release (latest)" | manual: pick the app | Resolves the latest staging build and starts `release.yml` with its version |
+| [`release.yml`](./.github/workflows/release.yml) "Release" | only by "Release (latest)" | `prepare` → approval → `promote` → `refresh-staging`, or `cleanup` on reject. Manual runs are skipped |
 
 All version tags are created by CI. A tag ruleset rejects anyone else, see [Q&A](#qa).
 
@@ -143,10 +145,12 @@ The GIF plays at 2× speed. The full-speed recording is at [docs/assets/release-
 ```mermaid
 sequenceDiagram
   actor You
-  participant R as Release workflow
+  participant L as Release (latest)
+  participant R as Release
   actor Rev as Reviewer
   participant GH as GitHub
-  You->>R: Run workflow (app, staging tag)
+  You->>L: Run workflow (app)
+  L->>R: start with latest staging vX.Y.Z + N
   R->>GH: prepare: lock digest, draft Release
   R->>Rev: promote waits for "production" approval
   alt Approve
@@ -160,9 +164,9 @@ sequenceDiagram
 
 ### From the GitHub UI
 
-1. Go to **Actions → Release → Run workflow**.
-2. Pick the **app**. Optionally enter a **version** such as `v1.4.0`, and a **staging** number such as `2` to pick `v1.4.0-staging2`. Empty version = the latest staging build; empty number = the latest build of that version.
-3. Open the run, listed as `Release <app> <version or (latest)>`. Once `prepare` finishes, the waiting job is named `promote <app>/vX.Y.Z` with the resolved version. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
+1. Go to **Actions → Release (latest) → Run workflow**.
+2. Pick the **app**. There is nothing to type: it releases the app's latest staging build. If that build is already in prod, it fails with `nothing to release`.
+3. It starts a **Release** run within seconds, titled `Release <app> vX.Y.Z (by <you>)`. Open that one. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
 4. A `production` reviewer clicks **Review deployments**, ticks **production**, then chooses **Approve and deploy** or **Reject**. Reviewers get an email or GitHub notification.
 5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
 
@@ -173,8 +177,8 @@ sequenceDiagram
 git fetch --tags
 git tag -l 'user-portal/v*' --sort=-v:refname        # first tag without -staging = prod
 
-# start a release
-gh workflow run release.yml -f app=user-portal -f version=v1.1.0 -f staging=1
+# start a release (latest staging build of the app)
+gh workflow run release-latest.yml -f app=user-portal
 
 # approve (or state=rejected); you must be a production reviewer
 RUN_ID=$(gh run list -w release.yml -L1 --json databaseId -q '.[0].databaseId')
@@ -206,8 +210,9 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | Where is the Docker image defined? | `docker-bake.hcl`, one target per app. CI runs `docker buildx bake <app> --push` | [ci-cd-flow.md](./docs/ci-cd-flow.md#images-docker-bakehcl) |
 | What does `nx affected` compare against? | Each app's own latest tag (staging tag in an open round, prod tag right after a release), not the previous commit. So a cancelled or skipped run never drops a change | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
 | How is the next version decided? | From commit types since the app's last prod tag: `feat` gives minor, `!` gives major, anything else gives patch | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
-| Release failed with `... is not newer than prod`. Why? | That app has nothing new to release: its latest staging build is already in prod. Merge a change to the app first | [Releasing an older staging build](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
-| Why does Release ask for a version and a staging number instead of a tag? | The run title can't strip `-stagingN` (workflow expressions have no string replace), and the prod version is the tag without it. So the title shows `Release <app> v1.4.0`; the number only picks which build of that version | [How to release](#from-the-github-ui) |
+| Release (latest) failed with `nothing to release`. Why? | That app's latest staging build is already in prod. Merge a change to the app first | [Releasing an older staging build](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
+| Why are there two release workflows? | A run's title is fixed when it starts, before any job can look up the version. "Release (latest)" looks it up and starts "Release" with it, so the run you approve is titled `Release <app> vX.Y.Z` | [How to release](#from-the-github-ui) |
+| Can I type a version, or release an older staging build? | Not for now: typing it by hand picks the wrong build too easily, so "Release" skips runs not started by "Release (latest)". The inputs (`version`, `staging` N) are still there; the comment at the top of `release.yml` says how to re-enable manual runs | [ci-cd-flow.md](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
 | Which version is in prod right now? | The newest `<app>/vX.Y.Z` tag without `-staging`, or the Releases page | [How to release](#from-the-cli) |
 | Why did a release fail with HTTP 403? | `GITHUB_TOKEN` cannot create a release targeting a commit whose workflow files differ from `main`. Fixed: the draft is created without a target, and publishing attaches it to the tag `promote` pushed on the locked commit | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
 

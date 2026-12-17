@@ -1,0 +1,40 @@
+name: Release (latest)
+run-name: Release (latest) ${{ inputs.app }}
+
+# The entry point for a release: pick the app, nothing to type. Resolves the app's latest staging
+# build (vX.Y.Z + N) and starts release.yml with it, so that run is titled with the real version
+# and locked to this exact build even if a newer staging build lands meanwhile.
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        type: choice
+        options: [user-portal, supervisor-portal]
+
+permissions: {}
+
+jobs:
+  start:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # dispatch release.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          APP: ${{ inputs.app }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LATEST=$(node tools/ci/release-plan.mjs latest "$APP")
+          VERSION=$(jq -r .version <<<"$LATEST"); N=$(jq -r .staging <<<"$LATEST")
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f app="$APP" -f version="$VERSION" -f staging="$N" -f requested_by="$ACTOR"
+          {
+            echo "### Started: Release $APP $VERSION"
+            echo "- build: \`$(jq -r .stagingTag <<<"$LATEST")\`"
+            echo "- approve it in the **Release** run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml"
+          } >> "$GITHUB_STEP_SUMMARY"
