@@ -23,6 +23,8 @@ jobs:
   # No production access here. Locks the candidate (tag, commit, digest) BEFORE approval,
   # so merges that land while waiting for a reviewer can never ride along.
   prepare:
+    # Only main's code may run here; a dispatch on another branch skips every job.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write # create draft release
