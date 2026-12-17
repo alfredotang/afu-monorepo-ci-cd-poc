@@ -15,6 +15,7 @@ test runners or pre-commit hooks unless asked.
 - Package manager: pnpm. Build system: Nx (`@nx/js` for TS import graph). Bundler: esbuild.
 - `apps/user-portal` → `@poc/shared-utils`, `@poc/ui-kit`
 - `apps/supervisor-portal` → `@poc/shared-utils`
+- Images are defined in `docker-bake.hcl` (one target per app). A file that changes an app's image but belongs to no Nx project goes in `FORCE_PATHS` in `tools/ci/release-plan.mjs`; every app needs an entry.
 - New cross-project imports go through `tsconfig.base.json` `paths` (`@poc/<name>`), so Nx sees the dependency.
 
 ## Commands

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bumpOf, diffRef, nextStaging, parseTag } from './release-plan.mjs';
+import { bumpOf, diffRef, forcePathsOf, nextStaging, parseTag } from './release-plan.mjs';
 
 const t = parseTag;
 
@@ -32,4 +32,9 @@ test('diffRef', () => {
   assert.equal(diffRef({ prod: t('a/v1.0.0'), stg: t('a/v1.0.1-staging3') }).tag, 'a/v1.0.1-staging3');
   // released staging1 while staging2/3 exist: diff against prod so staging2/3 changes get a new round
   assert.equal(diffRef({ prod: t('a/v1.0.1'), stg: t('a/v1.0.1-staging3') }).tag, 'a/v1.0.1');
+});
+
+test('forcePathsOf', () => {
+  assert.ok(forcePathsOf('user-portal').includes('docker-bake.hcl'));
+  assert.throws(() => forcePathsOf('new-app'), /no FORCE_PATHS entry/);
 });
