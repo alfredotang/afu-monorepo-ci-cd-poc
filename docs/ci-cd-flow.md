@@ -158,7 +158,7 @@ flowchart TD
   new["new project"] --> force["FORCE_PATHS entry<br/>tools/ci/release-plan.mjs<br/>(plan fails without one)"]
   force --> out["detect output<br/>{p}: steps.detect.outputs.{p}"]
   out --> kind{"how is it shipped?"}
-  kind -->|"container image,<br/>versioned"| img["bake target in docker-bake.hcl<br/>build-{p} uses _build-image.yml<br/>staging-deploy-{p} uses _staging-deploy.yml<br/>add {p} to the app options of release.yml"]
+  kind -->|"container image,<br/>versioned"| img["bake target in docker-bake.hcl<br/>build-{p} uses _build-image.yml<br/>staging-deploy-{p} uses _staging-deploy.yml<br/>with secrets: inherit<br/>add {p} to the app options of release.yml"]
   kind -->|"anything else<br/>(storybook, library, ...)"| own["own build-{p} / deploy-{p} jobs<br/>gated on needs.detect.outputs.{p}<br/>own reusable workflow if shared"]
 ```
 

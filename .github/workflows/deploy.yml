@@ -67,6 +67,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/_staging-deploy.yml
+    # Environment secrets (TAG_PUSH_KEY in staging) reach a reusable workflow only with inherit.
+    secrets: inherit
     with:
       tag: ${{ needs.detect.outputs.user-portal }}
       image: ${{ needs.build-user-portal.outputs.image }}
@@ -88,6 +90,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/_staging-deploy.yml
+    # Environment secrets (TAG_PUSH_KEY in staging) reach a reusable workflow only with inherit.
+    secrets: inherit
     with:
       tag: ${{ needs.detect.outputs.supervisor-portal }}
       image: ${{ needs.build-supervisor-portal.outputs.image }}

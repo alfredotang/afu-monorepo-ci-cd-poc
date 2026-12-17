@@ -138,6 +138,12 @@ So every version tag points at code that reached `main` through a PR. Triggering
 hand only re-runs the plan on `main`: it tags nothing unless an app has unbuilt changes, and those
 changes are already on `main`.
 
+The staging tag is pushed from the reusable `_staging-deploy.yml`. An environment secret reaches a
+reusable workflow only when the caller passes `secrets: inherit`; without it the key is empty,
+checkout falls back to `GITHUB_TOKEN`, and the push fails with
+`Permission … denied to github-actions[bot]` (403). `_staging-deploy.yml` checks for the key first
+and fails with a clear message instead.
+
 Draft and published releases still use `GITHUB_TOKEN`. A draft creates no tag, and the release is published only after the tag exists.
 
 ## Verify
