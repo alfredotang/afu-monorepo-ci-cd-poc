@@ -14,12 +14,16 @@ const GLOBAL_PATHS = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '
 // Paths no nx project owns that still change an app's image, so nx affected can't see them.
 // A diff on any of them since the app's last tag forces a build. pnpm-workspace.yaml is listed
 // because nx ignores it; the lockfile so the rule holds even if nx stops treating it as global.
+// .github/workflows is listed because GitHub refuses to create a tag (deploy key) or a release
+// target (GITHUB_TOKEN) on a commit whose workflow files differ from main: a workflow change must
+// produce a fresh staging build, or the latest one can no longer be released.
 // Every app must have an entry: a new app without one fails the plan instead of silently
 // skipping docker changes.
+const WORKFLOWS = '.github/workflows';
 const IMAGE_PATHS = ['docker/app.dockerfile', 'docker-bake.hcl', '.dockerignore'];
 const FORCE_PATHS = {
-  'user-portal': [...IMAGE_PATHS, 'pnpm-lock.yaml', 'pnpm-workspace.yaml'],
-  'supervisor-portal': [...IMAGE_PATHS, 'pnpm-lock.yaml', 'pnpm-workspace.yaml'],
+  'user-portal': [...IMAGE_PATHS, 'pnpm-lock.yaml', 'pnpm-workspace.yaml', WORKFLOWS],
+  'supervisor-portal': [...IMAGE_PATHS, 'pnpm-lock.yaml', 'pnpm-workspace.yaml', WORKFLOWS],
 };
 
 export const forcePathsOf = (app) => {
@@ -160,6 +164,9 @@ const planPrepare = (app, version, n) => {
   const sha = git('rev-list', '-n', '1', stg.tag); // fails if the tag does not exist
   const prod = latestProd(app);
   if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`nothing to release: ${stg.tag} is not newer than prod ${prod.tag}`);
+  // Fail before anything is pushed: promote could tag the image but not the commit.
+  if (changed(sha, [WORKFLOWS]))
+    throw new Error(`${stg.tag} was built before a workflow change, so GitHub refuses to tag it. Run Deploy staging to get a new build, then release that`);
   // Changelog = only commits that touch this app, its deps or global files (same scope as the bump).
   const range = prod ? `${prod.tag}..${sha}` : sha;
   const notes = git('log', '--no-merges', '--format=- %s (%h)', range, '--', ...pathsOf(readGraph(), app));
