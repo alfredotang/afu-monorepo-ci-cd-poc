@@ -4,7 +4,7 @@ name: Release
 # the promote job name and the prepare summary show it.
 # The earlier two-workflow setup (version in the title, manual version input) is kept in
 # .github-disabled/ for rollback; see .github-disabled/README.md.
-run-name: Release ${{ inputs.app }} (latest staging)
+run-name: Release ${{ inputs.app }}
 
 on:
   workflow_dispatch:
@@ -117,6 +117,12 @@ jobs:
           DIGEST: ${{ needs.prepare.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Same check as prepare, again: a workflow change may have merged while waiting for approval,
+          # and GitHub would then refuse the tag after the image was already tagged.
+          if ! git diff --quiet "$SHA" HEAD -- .github/workflows; then
+            echo "::error::$APP/$BASE was built before a workflow change; GitHub refuses to tag it. Run Deploy staging, then release the new build."
+            exit 1
+          fi
           # Promote by digest: no rebuild, and an overwritten staging tag cannot swap the image.
           docker buildx imagetools create -t "$IMAGE:$BASE" "$IMAGE@$DIGEST"
           # Push the prod tag first, then publish, so the release attaches to an existing tag.

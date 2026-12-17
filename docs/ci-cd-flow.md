@@ -29,10 +29,10 @@ flowchart LR
 | `packages/ui-kit` | user-portal |
 | `packages/shared-utils` | user-portal, supervisor-portal |
 | `apps/<app>` | that app |
-| `docker/app.dockerfile`, `docker-bake.hcl`, `.dockerignore`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | all apps (force paths, see below) |
+| `docker/app.dockerfile`, `docker-bake.hcl`, `.dockerignore`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `.github/workflows/` | all apps (force paths, see below) |
 | `nx.json` | all apps |
 | `package.json`, `pnpm-lock.yaml`, `tsconfig.base.json` | only projects that use the changed dependency / path (Nx decides) |
-| `docs/`, `*.md`, `.github/` | none |
+| `docs/`, `*.md` | none |
 
 Dependencies come from TS imports (`@poc/*` paths in `tsconfig.base.json`), detected by `@nx/js`.
 
@@ -40,7 +40,9 @@ Dependencies come from TS imports (`@poc/*` paths in `tsconfig.base.json`), dete
 
 Some files change an app's image but belong to no Nx project, so `nx affected` never reports
 them: the Dockerfile, `docker-bake.hcl`, `.dockerignore`, and `pnpm-workspace.yaml` (Nx ignores
-it). `FORCE_PATHS` in `tools/ci/release-plan.mjs` lists them per app, the same idea as
+it). `.github/workflows/` is listed too, for a different reason: GitHub refuses to tag a commit whose
+workflow files differ from `main` (see the finding below), so after a workflow change every app
+needs a fresh staging build to stay releasable. `FORCE_PATHS` in `tools/ci/release-plan.mjs` lists them per app, the same idea as
 `<PROJECT>_EXTRA_PATHS` in frontend-yorozuya. An app is built when **either** check is true:
 
 1. `nx show projects --affected --base=<tag>` includes it, or
@@ -321,6 +323,23 @@ was built before PR #29 changed `release.yml`.
 Fixed by creating the draft **without** `--target`. The draft needs no commit: `promote` pushes
 `<app>/vX.Y.Z` on the locked SHA with the deploy key first, and publishing the draft then attaches
 it to that existing tag. (Alternative: a GitHub App token with `workflows: write`, research note C12 #4.)
+
+The same rule then blocked the **tag** push. Releasing `user-portal/v1.5.0-staging1` (built before
+#30/#32/#33 changed workflows) failed in `promote` after the image was already tagged `:v1.5.0`:
+
+```
+remote: error: GH013: Repository rule violations found for refs/tags/user-portal/v1.5.0.
+remote: - refusing to allow an OAuth App to create or update workflow `.github/workflows/deploy.yml` without `workflow` scope
+```
+
+The deploy key cannot create a ref on a commit whose workflow files differ from `main`. Fixed by:
+
+1. `.github/workflows/` in every app's `FORCE_PATHS`: a workflow change rebuilds every app, so
+   the latest staging build always carries `main`'s workflow files.
+2. `prepare` fails early (`built before a workflow change`) if the locked commit's workflow
+   files differ from `main`, before anything is pushed. That still happens if a workflow change
+   merges while a release waits for approval, so `promote` repeats the check before tagging the
+   image; it then fails cleanly: run Deploy staging and release the new build.
 
 ## Not in this POC
 

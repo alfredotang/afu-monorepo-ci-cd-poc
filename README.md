@@ -47,7 +47,8 @@ flowchart LR
 | `packages/shared-utils` | user-portal, supervisor-portal |
 | `apps/<app>` | that app |
 | `docker/`, `docker-bake.hcl`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `nx.json` | all apps |
-| `docs/`, `.github/`, `*.md` | none |
+| `.github/workflows/` | all apps (a release needs a build with main's workflow files) |
+| `docs/`, `*.md` | none |
 
 ## Flow
 
@@ -191,7 +192,7 @@ sequenceDiagram
 
 1. Go to **Actions → Release → Run workflow**.
 2. Pick the **app**. There is nothing to type: it releases the app's latest staging build. If that build is already in prod, `prepare` fails with `nothing to release`.
-3. Open the run, titled `Release <app> (latest staging)`. Once `prepare` finishes, the job waiting for approval is named `promote <app>/vX.Y.Z` with the actual version. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
+3. Open the run, titled `Release <app>`. Once `prepare` finishes, the job waiting for approval is named `promote <app>/vX.Y.Z` with the actual version. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
 4. A `production` reviewer clicks **Review deployments**, ticks **production**, then chooses **Approve and deploy** or **Reject**. Reviewers get an email or GitHub notification.
 5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
 
@@ -231,7 +232,7 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | What if someone merges while a release waits for approval? | Nothing ships with it. The candidate (tag, commit, digest) is locked before approval | [ci-cd-flow.md](./docs/ci-cd-flow.md#release-releaseyml) |
 | I released `v1.0.1-staging1`, but `staging2` / `staging3` already exist. What happens to them? | They can't be released, because `v1.0.1` is now prod. After the release, `refresh-staging` rebuilds HEAD as a new round (`v1.0.2-staging1`, or `v1.1.0` if they contain a `feat`) that includes their changes. Release that one next | [ci-cd-flow.md](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
 | The first PR after a release was a `fix`, a later one a `feat`. Is the round stuck on patch? | No. Every build recomputes the bump from all commits since the last prod tag, so `v1.0.1-staging2` is followed by `v1.1.0-staging1`. A later `fix` keeps `v1.1.0` | [ci-cd-flow.md](./docs/ci-cd-flow.md#fix-first-feat-later) |
-| Which files rebuild an app even when `nx affected` says no? | The Dockerfile, `docker-bake.hcl`, `.dockerignore`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`: `FORCE_PATHS` per app in `release-plan.mjs` | [ci-cd-flow.md](./docs/ci-cd-flow.md#force-paths) |
+| Which files rebuild an app even when `nx affected` says no? | The Dockerfile, `docker-bake.hcl`, `.dockerignore`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `.github/workflows/`: `FORCE_PATHS` per app in `release-plan.mjs` | [ci-cd-flow.md](./docs/ci-cd-flow.md#force-paths) |
 | Where is the Docker image defined? | `docker-bake.hcl`, one target per app. CI runs `docker buildx bake <app> --push` | [ci-cd-flow.md](./docs/ci-cd-flow.md#images-docker-bakehcl) |
 | What does `nx affected` compare against? | Each app's own latest tag (staging tag in an open round, prod tag right after a release), not the previous commit. So a cancelled or skipped run never drops a change | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
 | Why one `detect` job and separate jobs per project instead of a matrix? | Projects will not all build and ship the same way (images, storybook, libraries). Each gets its own `build-<p>` / deploy jobs gated on its `detect` output; image apps share `_build-image.yml` and `_staging-deploy.yml` | [ci-cd-flow.md](./docs/ci-cd-flow.md#staging-deployyml) |
@@ -240,6 +241,7 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | Release failed with `nothing to release`. Why? | That app's latest staging build is already in prod. Merge a change to the app first | [Releasing an older staging build](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
 | Why doesn't the Release run title show the version? | A run's title is fixed when it starts, before `prepare` looks up the latest staging build. The version is in the job waiting for approval (`promote <app>/vX.Y.Z`) and the `prepare` summary. A two-workflow setup that put it in the title is kept in `.github-disabled/` | [.github-disabled/README.md](./.github-disabled/README.md) |
 | Can I type a version, or release an older staging build? | Not for now: typing it by hand picks the wrong build too easily, so Release always takes the latest staging build. The manual-input workflow is kept in `.github-disabled/release-manual.yml` for rollback | [.github-disabled/README.md](./.github-disabled/README.md) |
+| Release failed with `built before a workflow change` (or GH013 `without workflow scope`). Why? | GitHub refuses to tag a commit whose workflow files differ from `main`. A workflow change now rebuilds every app, so release the newer staging build; run Deploy staging if there is none yet | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
 | Which version is in prod right now? | The newest `<app>/vX.Y.Z` tag without `-staging`, or the Releases page | [How to release](#from-the-cli) |
 | Why did a release fail with HTTP 403? | `GITHUB_TOKEN` cannot create a release targeting a commit whose workflow files differ from `main`. Fixed: the draft is created without a target, and publishing attaches it to the tag `promote` pushed on the locked commit | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
 
