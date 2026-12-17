@@ -10,6 +10,23 @@ import { pathToFileURL } from 'node:url';
 
 // Root files that affect every app's build output.
 const GLOBAL_PATHS = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'nx.json', 'tsconfig.base.json'];
+// Paths no nx project owns that still change an app's image, so nx affected can't see them.
+// A diff on any of them since the app's last tag forces a build. pnpm-workspace.yaml is listed
+// because nx ignores it; the lockfile so the rule holds even if nx stops treating it as global.
+// Every app must have an entry: a new app without one fails the plan instead of silently
+// skipping docker changes.
+const IMAGE_PATHS = ['docker/app.dockerfile', 'docker-bake.hcl', '.dockerignore'];
+const FORCE_PATHS = {
+  'user-portal': [...IMAGE_PATHS, 'pnpm-lock.yaml', 'pnpm-workspace.yaml'],
+  'supervisor-portal': [...IMAGE_PATHS, 'pnpm-lock.yaml', 'pnpm-workspace.yaml'],
+};
+
+export const forcePathsOf = (app) => {
+  const paths = FORCE_PATHS[app];
+  if (!paths) throw new Error(`no FORCE_PATHS entry for app ${app} in tools/ci/release-plan.mjs`);
+  return paths;
+};
+
 const TAG_RE = /^(.+)\/v(\d+)\.(\d+)\.(\d+)(?:-staging(\d+))?$/;
 
 export const parseTag = (tag) => {
@@ -65,7 +82,7 @@ const readGraph = () => {
   return JSON.parse(readFileSync(file, 'utf8')).graph;
 };
 
-// App root + roots of every project it depends on (transitively) + global files.
+// App root + roots of every project it depends on (transitively) + global files + force paths.
 const pathsOf = (graph, app) => {
   const seen = new Set([app]);
   const queue = [app];
@@ -77,21 +94,34 @@ const pathsOf = (graph, app) => {
       }
     }
   }
-  return [...[...seen].map((p) => graph.nodes[p].data.root), ...GLOBAL_PATHS];
+  return [...new Set([...[...seen].map((p) => graph.nodes[p].data.root), ...GLOBAL_PATHS, ...forcePathsOf(app)])];
 };
 
 const commitMessages = (range, paths) =>
   git('log', '--no-merges', '--format=%B%x00', ...(range ? [range] : ['-n', '30']), '--', ...paths)
     .split('\0').map((s) => s.trim()).filter(Boolean);
 
+const changed = (base, paths) => {
+  try {
+    execFileSync('git', ['diff', '--quiet', base, 'HEAD', '--', ...paths]);
+    return false;
+  } catch (e) {
+    if (e.status === 1) return true;
+    throw e;
+  }
+};
+
+// nx affected since the tag, or any force path changed since the tag.
 const isAffected = (app, base) =>
-  JSON.parse(nx('show', 'projects', '--affected', `--base=${base}`, '--head=HEAD', '--type=app', '--json')).includes(app);
+  JSON.parse(nx('show', 'projects', '--affected', `--base=${base}`, '--head=HEAD', '--type=app', '--json')).includes(app) ||
+  changed(base, forcePathsOf(app));
 
 const planStaging = () => {
   const graph = readGraph();
   const apps = Object.values(graph.nodes).filter((n) => n.type === 'app').map((n) => n.name).sort();
   const out = [];
   for (const app of apps) {
+    forcePathsOf(app);
     const prod = latestProd(app);
     const stg = latestStaging(app);
     const ref = diffRef({ prod, stg });

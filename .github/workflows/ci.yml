@@ -25,6 +25,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node --test tools/ci/*.test.mjs
+      - name: validate docker-bake.hcl
+        run: docker buildx bake --print > /dev/null
       - name: nx affected build
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

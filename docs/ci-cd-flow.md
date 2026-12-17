@@ -22,8 +22,6 @@ flowchart LR
   UP["apps/user-portal"] --> SU["packages/shared-utils"]
   UP --> UK["packages/ui-kit"]
   SP["apps/supervisor-portal"] --> SU
-  UP -.->|implicit| DI["docker (docker-image)"]
-  SP -.->|implicit| DI
 ```
 
 | Change in | Affected apps |
@@ -31,12 +29,37 @@ flowchart LR
 | `packages/ui-kit` | user-portal |
 | `packages/shared-utils` | user-portal, supervisor-portal |
 | `apps/<app>` | that app |
-| `docker/` | all apps (`docker-image` project, implicit dependency) |
+| `docker/app.dockerfile`, `docker-bake.hcl`, `.dockerignore`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | all apps (force paths, see below) |
 | `nx.json` | all apps |
 | `package.json`, `pnpm-lock.yaml`, `tsconfig.base.json` | only projects that use the changed dependency / path (Nx decides) |
 | `docs/`, `*.md`, `.github/` | none |
 
 Dependencies come from TS imports (`@poc/*` paths in `tsconfig.base.json`), detected by `@nx/js`.
+
+### Force paths
+
+Some files change an app's image but belong to no Nx project, so `nx affected` never reports
+them: the Dockerfile, `docker-bake.hcl`, `.dockerignore`, and `pnpm-workspace.yaml` (Nx ignores
+it). `FORCE_PATHS` in `tools/ci/release-plan.mjs` lists them per app, the same idea as
+`<PROJECT>_EXTRA_PATHS` in frontend-yorozuya. An app is built when **either** check is true:
+
+1. `nx show projects --affected --base=<tag>` includes it, or
+2. `git diff <tag> HEAD -- <its force paths>` is not empty.
+
+Every app must have a `FORCE_PATHS` entry; a new app without one fails the plan instead of
+silently ignoring Docker changes. Force paths also count toward the version bump.
+
+## Images (`docker-bake.hcl`)
+
+Image definitions live in `docker-bake.hcl`, one target per app (a `matrix` over the app names).
+CI builds the app with Nx first, then runs:
+
+```sh
+VERSION=v1.3.0-staging2 REGISTRY=ghcr.io/<owner>/<repo> docker buildx bake user-portal --push
+```
+
+The digest comes from bake's `--metadata-file`. A new app is added to the `matrix` list.
+`quality-check` runs `docker buildx bake --print` so a broken HCL fails on the PR.
 
 ## Overview
 
@@ -73,11 +96,11 @@ sequenceDiagram
   participant R as GHCR
   M->>P: push
   P->>P: base = latest app/v*-staging* tag (else prod tag, else build)
-  P->>P: nx show projects --affected --base=<tag>
+  P->>P: nx affected --base=<tag>, or force paths changed since <tag>
   P->>P: bump from commits in prod..HEAD touching app + deps
   P->>B: matrix [{app, tag}]
   B->>B: nx build app
-  B->>R: push :vX.Y.Z-stagingN
+  B->>R: docker buildx bake app --push (:vX.Y.Z-stagingN)
   R-->>B: digest
   B->>M: git tag app/vX.Y.Z-stagingN
 ```
@@ -130,7 +153,7 @@ compares the two tags.
 Tags: `<app>/vX.Y.Z-stagingN` (staging build), `<app>/vX.Y.Z` (prod).
 Logic: `tools/ci/release-plan.mjs`, tests in `tools/ci/release-plan.test.mjs`.
 
-Bump, from commit messages in `<app>/<prod>..HEAD` (or last 30 commits) touching the app, its deps (incl. `docker/`), or root config:
+Bump, from commit messages in `<app>/<prod>..HEAD` (or last 30 commits) touching the app, its deps, root config or its force paths:
 
 | Commit | Bump |
 | --- | --- |
@@ -147,7 +170,7 @@ Next staging tag, recomputed on **every** build (fixes known issue #1 in the not
 | latest staging base > prod, `bump(prod)` not higher | same base, N+1 |
 | latest staging base > prod, `bump(prod)` higher (a `feat` landed mid-round) | `bump(prod)-staging1` |
 
-Whether an app needs a build at all is decided by `nx affected` against a reference tag (`diffRef`):
+Whether an app needs a build at all is decided by `nx affected` (plus [force paths](#force-paths)) against a reference **tag** (`diffRef`), never against the previous commit:
 
 | Round | HEAD is diffed against | Why |
 | --- | --- | --- |

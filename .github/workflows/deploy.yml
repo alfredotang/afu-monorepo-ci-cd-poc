@@ -68,34 +68,28 @@ jobs:
       - env:
           APP: ${{ matrix.app }}
         run: pnpm exec nx build "$APP"
-      - id: meta
-        env:
-          APP: ${{ matrix.app }}
-          TAG: ${{ matrix.tag }}
-        run: |
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/$APP" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#*/}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Image definition lives in docker-bake.hcl; one target per app.
       - id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: docker/app.dockerfile
-          push: true
-          build-args: |
-            APP=${{ matrix.app }}
-            APP_VERSION=${{ steps.meta.outputs.version }}
-          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+        env:
+          APP: ${{ matrix.app }}
+          TAG: ${{ matrix.tag }}
+        run: |
+          export VERSION="${TAG#*/}"
+          export REGISTRY="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export SOURCE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          docker buildx bake "$APP" --push --metadata-file meta.json
+          echo "image=$REGISTRY/$APP" >> "$GITHUB_OUTPUT"
+          echo "digest=$(jq -r --arg t "$APP" '.[$t]["containerimage.digest"]' meta.json)" >> "$GITHUB_OUTPUT"
       # Tag only after the image push succeeded, so a git tag always has an image behind it.
       - env:
           TAG: ${{ matrix.tag }}
-          IMAGE: ${{ steps.meta.outputs.image }}
+          IMAGE: ${{ steps.push.outputs.image }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           git tag "$TAG" "$GITHUB_SHA"
