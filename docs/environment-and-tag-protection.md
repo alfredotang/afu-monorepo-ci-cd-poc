@@ -144,6 +144,15 @@ checkout falls back to `GITHUB_TOKEN`, and the push fails with
 `Permission … denied to github-actions[bot]` (403). `_staging-deploy.yml` checks for the key first
 and fails with a clear message instead.
 
+`secrets: inherit` hands the callee **every** secret the caller can read, so it is limited:
+
+| Guard | Enforced by |
+| --- | --- |
+| Only for workflows in this repo (`uses: ./...`), never third-party | `tools/ci/check-workflows.mjs` in `quality-check` |
+| Only `staging-deploy-<p>` uses it; `build-<p>` gets no secrets | review of `deploy.yml` |
+| No repo- or org-level secrets; the only secret is `TAG_PUSH_KEY` in the environments | convention (AGENTS.md); `GITHUB_TOKEN` cannot list secrets to check it |
+| Environment secrets only on `main`, only in jobs that declare the environment | environment deployment branch policy |
+
 Draft and published releases still use `GITHUB_TOKEN`. A draft creates no tag, and the release is published only after the tag exists.
 
 ## Verify
@@ -169,4 +178,7 @@ git push origin :refs/tags/probe/v0.0.0          # rejected as well
 | Anyone who can merge to `main` | Change a workflow to misuse the key | Required review + CODEOWNERS on `.github/**`, `require_last_push_approval` |
 | Anyone with write | Dispatch Deploy staging / Release (UI or API) on `main` | Harmless: same plan as after a merge; Release only takes the latest staging build and promote still needs approval |
 | Anyone with write | Merge their own PR without review (playground mode: 0 approvals) | Require 1+ approvals, so code reaches `main` only after review |
+| Anyone with write | Add a repo- or org-level secret; it then flows into every `secrets: inherit` job | Convention only. Real setup: few admins, periodic audit with an admin token |
+| Anyone with write | Change a workflow and self-merge it (playground mode: 0 approvals), e.g. remove the inherit check | Real setup: CODEOWNERS + required review on `.github/**` |
+| Deploy key | Push to any unprotected branch (it has write access), not only tags | `main` is protected by `main-protect` (no bypass). Real setup: a GitHub App scoped to tags |
 | Anyone with write | Push tags outside `*/v*` (e.g. `foo`) | Harmless: versioning reads only `<app>/v*` |

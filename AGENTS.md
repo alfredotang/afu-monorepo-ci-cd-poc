@@ -26,6 +26,8 @@ pnpm install
 pnpm exec nx run-many -t build          # build everything
 pnpm exec nx affected -t build --base=<ref>
 node --test tools/ci/*.test.mjs         # version logic tests
+node tools/ci/check-workflows.mjs       # workflow rules (also run in quality-check)
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12   # lint workflows
 node tools/ci/release-plan.mjs staging  # dry-run of the next staging plan
 ```
 
@@ -45,4 +47,6 @@ node tools/ci/release-plan.mjs staging  # dry-run of the next staging plan
 - Do not share a concurrency group between staging and release.
 - Workflow security: top-level `permissions: {}` with per-job grants; pass `${{ }}` values through `env:` and read `"$VAR"` in scripts; pin actions to a commit SHA with the version in a comment; no self-hosted runners.
 - `release.yml` takes only the app and releases its latest staging build (no version input). The earlier launcher + manual-input workflows live in `.github-disabled/` for rollback; GitHub does not run them.
+- `secrets: inherit` only on a job calling a workflow in this repo (`uses: ./...`) that needs an environment secret; `tools/ci/check-workflows.mjs` fails the PR otherwise. Never inherit into third-party workflows.
+- New secrets go in an environment (`staging` / `production`), never repo- or org-level: environment secrets stay gated to `main` and to jobs that declare the environment, so `inherit` cannot carry them elsewhere.
 - Do not trigger deploys from `on: release` — publishing a release is not an approval.
