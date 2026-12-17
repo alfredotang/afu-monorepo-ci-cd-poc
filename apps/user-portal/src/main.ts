@@ -6,3 +6,4 @@ console.log(formatVersion('user-portal', process.env.APP_VERSION ?? 'dev'));
 console.log(footer('bye'));
 console.log(`started at ${new Date().toISOString()}`);
 console.log(`node ${process.version}`);
+console.log(`platform ${process.platform}/${process.arch}`);
