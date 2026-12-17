@@ -15,6 +15,7 @@ test runners or pre-commit hooks unless asked.
 - Package manager: pnpm. Build system: Nx (`@nx/js` for TS import graph). Bundler: esbuild.
 - `apps/user-portal` → `@poc/shared-utils`, `@poc/ui-kit`
 - `apps/supervisor-portal` → `@poc/shared-utils`
+- `deploy.yml` is `detect` → `build-<project>` → `staging-deploy-<project>`. One `detect` output per project (empty = skip); per-project jobs, not a matrix, so projects can build and ship differently. Image apps reuse `_build-image.yml` + `_staging-deploy.yml`; only the deploy job (environment `staging`) holds the tag key.
 - Images are defined in `docker-bake.hcl` (one target per app). A file that changes an app's image but belongs to no Nx project goes in `FORCE_PATHS` in `tools/ci/release-plan.mjs`; every app needs an entry.
 - New cross-project imports go through `tsconfig.base.json` `paths` (`@poc/<name>`), so Nx sees the dependency.
 

@@ -54,9 +54,9 @@ flowchart LR
 ```mermaid
 flowchart TD
   feat["feature branch"] -->|"PR, squash merge<br/>required check: quality-check"| main["main"]
-  main --> plan["Deploy staging: plan<br/>nx affected vs each app's latest staging tag<br/>compute next version"]
-  plan --> build["build-staging (per affected app)<br/>nx build → push image to GHCR"]
-  build --> stg["CI creates tag app/vX.Y.Z-stagingN<br/>(only after the image push succeeds)"]
+  main --> plan["Deploy staging: detect<br/>nx affected vs each project's own tag<br/>compute next version"]
+  plan --> build["build-{project}<br/>nx build → push image to GHCR"]
+  build --> stg["staging-deploy-{project}<br/>CI creates tag app/vX.Y.Z-stagingN<br/>(only after the image push succeeds)"]
   stg -.->|QA verifies on staging| launch["Release (latest) (manual)<br/>choose app only<br/>resolves latest staging vX.Y.Z + N"]
   launch --> rel["Release<br/>titled Release app vX.Y.Z"]
   rel --> prep["prepare (no prod access)<br/>lock tag, commit, image digest<br/>create draft GitHub Release"]
@@ -69,11 +69,40 @@ flowchart TD
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
 | [`ci.yml`](./.github/workflows/ci.yml) | PR to `main` | `quality-check`: runs the version-logic tests and `nx affected -t build` |
-| [`deploy.yml`](./.github/workflows/deploy.yml) | push to `main`, manual, after a release | Builds each affected app, pushes the image, creates a staging tag |
+| [`deploy.yml`](./.github/workflows/deploy.yml) | push to `main`, manual, after a release | `detect` → `build-<project>` → `staging-deploy-<project>`: builds each affected project its own way, pushes the image, creates a staging tag |
 | [`release-latest.yml`](./.github/workflows/release-latest.yml) "Release (latest)" | manual: pick the app | Resolves the latest staging build and starts `release.yml` with its version |
 | [`release.yml`](./.github/workflows/release.yml) "Release" | only by "Release (latest)" | `prepare` → approval → `promote` → `refresh-staging`, or `cleanup` on reject. Manual runs are skipped |
 
 All version tags are created by CI. A tag ruleset rejects anyone else, see [Q&A](#qa).
+
+### Deploy staging: one detect, then per-project jobs
+
+Modeled on frontend-yorozuya's GitLab pipeline (`detect:affected` → `build:<p>` → `tot-deploy:<p>`; tot = staging). One `detect` job decides for every project; each project then has its own build and deploy jobs, so a future project (a storybook, a library) can be built and shipped differently without touching the others.
+
+```mermaid
+flowchart LR
+  subgraph detect["detect"]
+    direction TB
+    da["detect<br/>nx affected + FORCE_PATHS<br/>vs each project's own tag"]
+  end
+  subgraph build["build"]
+    direction TB
+    bup["build-user-portal<br/>_build-image.yml"]
+    bsp["build-supervisor-portal<br/>_build-image.yml"]
+    bx["build-{next project}<br/>its own way"]
+  end
+  subgraph deploy["staging deploy"]
+    direction TB
+    dup["staging-deploy-user-portal<br/>_staging-deploy.yml"]
+    dsp["staging-deploy-supervisor-portal<br/>_staging-deploy.yml"]
+    dx["deploy-{next project}<br/>may skip staging / version tags"]
+  end
+  da -->|"user-portal={tag}"| bup --> dup
+  da -->|"supervisor-portal={tag}"| bsp --> dsp
+  da -.->|future| bx -.-> dx
+```
+
+Details: [ci-cd-flow.md](./docs/ci-cd-flow.md#staging-deployyml).
 
 ## Versioning
 
@@ -193,7 +222,7 @@ The candidate is locked **before** approval. A merge that lands while the releas
 
 | Question | Short answer | Details |
 | --- | --- | --- |
-| Who creates the version tags? | CI only: `build-staging` creates staging tags, `promote` creates prod tags. Both push with a deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md) |
+| Who creates the version tags? | CI only: `staging-deploy-<project>` creates staging tags, `promote` creates prod tags. Both push with a deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md) |
 | Can someone trigger Deploy staging or Release through the API? | Only people with write access. On another branch every job is skipped; on `main` it runs the same plan as a merge, and prod still needs approval. Tags only ever point at code that reached `main` through a PR | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#4-workflows-use-the-key) |
 | If someone triggers Deploy staging by hand, does it create a tag? | Only for code already on `main`. On another branch nothing runs. On `main` it tags nothing unless an app has unbuilt changes, and those came in through a merged PR. Note that a PR needs no review right now (playground mode), so "through a PR" is not "reviewed" | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#4-workflows-use-the-key) |
 | Can someone push a tag by hand and break versioning? | No. The `*/v*` tag ruleset rejects create, update and delete from everyone, admins included, except the CI deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#3-tag-ruleset) |
@@ -209,6 +238,8 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | Which files rebuild an app even when `nx affected` says no? | The Dockerfile, `docker-bake.hcl`, `.dockerignore`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`: `FORCE_PATHS` per app in `release-plan.mjs` | [ci-cd-flow.md](./docs/ci-cd-flow.md#force-paths) |
 | Where is the Docker image defined? | `docker-bake.hcl`, one target per app. CI runs `docker buildx bake <app> --push` | [ci-cd-flow.md](./docs/ci-cd-flow.md#images-docker-bakehcl) |
 | What does `nx affected` compare against? | Each app's own latest tag (staging tag in an open round, prod tag right after a release), not the previous commit. So a cancelled or skipped run never drops a change | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
+| Why one `detect` job and separate jobs per project instead of a matrix? | Projects will not all build and ship the same way (images, storybook, libraries). Each gets its own `build-<p>` / deploy jobs gated on its `detect` output; image apps share `_build-image.yml` and `_staging-deploy.yml` | [ci-cd-flow.md](./docs/ci-cd-flow.md#staging-deployyml) |
+| How do I add a new project to the pipeline? | A `detect` output, a `FORCE_PATHS` entry, and its jobs. An image app also needs a `docker-bake.hcl` target and an app option in `release-latest.yml` and `release.yml` | [ci-cd-flow.md](./docs/ci-cd-flow.md#adding-a-project) |
 | How is the next version decided? | From commit types since the app's last prod tag: `feat` gives minor, `!` gives major, anything else gives patch | [ci-cd-flow.md](./docs/ci-cd-flow.md#versioning) |
 | Release (latest) failed with `nothing to release`. Why? | That app's latest staging build is already in prod. Merge a change to the app first | [Releasing an older staging build](./docs/ci-cd-flow.md#releasing-an-older-staging-build) |
 | Why are there two release workflows? | A run's title is fixed when it starts, before any job can look up the version. "Release (latest)" looks it up and starts "Release" with it, so the run you approve is titled `Release <app> vX.Y.Z` | [How to release](#from-the-github-ui) |

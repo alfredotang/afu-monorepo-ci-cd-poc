@@ -51,7 +51,7 @@ silently ignoring Docker changes. Force paths also count toward the version bump
 
 ## Images (`docker-bake.hcl`)
 
-Image definitions live in `docker-bake.hcl`, one target per app (a `matrix` over the app names).
+Image definitions live in `docker-bake.hcl`, one target per app (a `matrix` over the app names), built by `_build-image.yml`.
 CI builds the app with Nx first, then runs:
 
 ```sh
@@ -66,9 +66,9 @@ The digest comes from bake's `--metadata-file`. A new app is added to the `matri
 ```mermaid
 flowchart TD
   feat["feature branch"] -->|"PR (squash)<br/>required check: quality-check"| main["main"]
-  main --> plan["deploy.yml: plan<br/>nx affected vs each app's latest staging tag<br/>compute next version"]
-  plan --> build["build-staging (matrix per app)<br/>nx build → docker push GHCR"]
-  build --> stgtag["git tag app/vX.Y.Z-stagingN<br/>(only after push succeeded)"]
+  main --> plan["deploy.yml: detect<br/>nx affected vs each project's own tag<br/>compute next version"]
+  plan --> build["build-{project}<br/>nx build → docker push GHCR"]
+  build --> stgtag["staging-deploy-{project}<br/>git tag app/vX.Y.Z-stagingN<br/>(only after push succeeded)"]
   stgtag -.->|QA verifies on staging| rel["release-latest.yml (manual, app only)<br/>→ release.yml with version + staging N"]
   rel --> prep["prepare (no prod access)<br/>lock tag + sha + digest<br/>draft GitHub Release"]
   prep --> gate{"environment: production<br/>required reviewer"}
@@ -83,31 +83,83 @@ flowchart TD
 | File | Trigger | Does |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | PR to `main` | `quality-check`: unit tests of `tools/ci`, `nx affected -t build` vs PR base |
-| `.github/workflows/deploy.yml` | push `main`, `workflow_dispatch` | `plan` → `build-staging` per affected app |
+| `.github/workflows/deploy.yml` | push `main`, `workflow_dispatch` | `detect` → `build-<project>` → `staging-deploy-<project>` |
+| `.github/workflows/_build-image.yml` | `workflow_call` | nx build + bake + push to GHCR; outputs image + digest. No environment |
+| `.github/workflows/_staging-deploy.yml` | `workflow_call` | `environment: staging`: push the staging tag with `TAG_PUSH_KEY`, GitOps (simulated) |
 | `.github/workflows/release-latest.yml` | `workflow_dispatch` (app) | `latest`: resolves the app's latest staging build, starts `release.yml` with `version`, `staging`, `requested_by` |
 | `.github/workflows/release.yml` | `workflow_dispatch` from `release-latest.yml` only (actor `github-actions[bot]`) | `prepare` → `promote` (approval) → `refresh-staging`, or `cleanup` on reject/fail |
 
 ### Staging (`deploy.yml`)
 
+Same shape as frontend-yorozuya's GitLab pipeline (`detect:affected` → `build:<p>` →
+`tot-deploy:<p>`, tot = staging): one job decides for every project, then each project runs its
+own jobs. A project that is not affected shows as skipped in the run graph.
+
+```mermaid
+flowchart LR
+  subgraph detect["detect"]
+    direction TB
+    da["detect<br/>nx affected + FORCE_PATHS<br/>vs each project's own tag"]
+  end
+  subgraph build["build"]
+    direction TB
+    bup["build-user-portal<br/>_build-image.yml"]
+    bsp["build-supervisor-portal<br/>_build-image.yml"]
+    bx["build-{next project}<br/>its own way"]
+  end
+  subgraph deploy["staging deploy"]
+    direction TB
+    dup["staging-deploy-user-portal<br/>_staging-deploy.yml"]
+    dsp["staging-deploy-supervisor-portal<br/>_staging-deploy.yml"]
+    dx["deploy-{next project}<br/>may skip staging / version tags"]
+  end
+  da -->|"user-portal={tag}"| bup --> dup
+  da -->|"supervisor-portal={tag}"| bsp --> dsp
+  da -.->|future| bx -.-> dx
+```
+
+| Stage | Job | Permissions | Does |
+| --- | --- | --- | --- |
+| detect | `detect` | `contents: read` | `release-plan.mjs staging`; one output per project = tag to build, empty = skip |
+| build | `build-<p>` → `_build-image.yml` | `packages: write` | `nx build <p>`, `docker buildx bake <p> --push`; outputs image + digest |
+| staging deploy | `staging-deploy-<p>` → `_staging-deploy.yml` | `environment: staging` (holds `TAG_PUSH_KEY`) | `git tag <p>/vX.Y.Z-stagingN` + push, GitOps (simulated) |
+
+Splitting build from deploy keeps the tag key out of the build: only the deploy job, after the
+image push succeeded, can create a version tag.
+
 ```mermaid
 sequenceDiagram
   participant M as main
-  participant P as plan
-  participant B as build-staging (per app)
+  participant D as detect
+  participant B as build-{p}
   participant R as GHCR
-  M->>P: push
-  P->>P: base = latest app/v*-staging* tag (else prod tag, else build)
-  P->>P: nx affected --base=<tag>, or force paths changed since <tag>
-  P->>P: bump from commits in prod..HEAD touching app + deps
-  P->>B: matrix [{app, tag}]
-  B->>B: nx build app
-  B->>R: docker buildx bake app --push (:vX.Y.Z-stagingN)
+  participant S as staging-deploy-{p}
+  M->>D: push
+  D->>D: per project: ref = latest staging tag (open round) or prod tag (just released)
+  D->>D: nx affected --base=ref, or FORCE_PATHS changed since ref
+  D->>D: bump from commits in prod..HEAD touching project + deps
+  D-->>B: output {p}={p}/vX.Y.Z-stagingN (empty → build and deploy skipped)
+  B->>B: nx build {p}
+  B->>R: docker buildx bake {p} --push
   R-->>B: digest
-  B->>M: git tag app/vX.Y.Z-stagingN
+  B-->>S: image + digest
+  S->>M: git tag {p}/vX.Y.Z-stagingN (deploy key)
+  S->>S: GitOps bump (simulated)
 ```
 
 Concurrency `deploy-staging`: one running + one pending; a newer push replaces the pending one.
-Nothing is lost because `plan` diffs against the latest staging **tag**, not `github.event.before`.
+Nothing is lost because `detect` diffs against each project's own **tag**, not `github.event.before`.
+
+### Adding a project
+
+```mermaid
+flowchart TD
+  new["new project"] --> force["FORCE_PATHS entry<br/>tools/ci/release-plan.mjs<br/>(plan fails without one)"]
+  force --> out["detect output<br/>{p}: steps.detect.outputs.{p}"]
+  out --> kind{"how is it shipped?"}
+  kind -->|"container image,<br/>versioned"| img["bake target in docker-bake.hcl<br/>build-{p} uses _build-image.yml<br/>staging-deploy-{p} uses _staging-deploy.yml<br/>add {p} to the app options of<br/>release-latest.yml and release.yml"]
+  kind -->|"anything else<br/>(storybook, library, ...)"| own["own build-{p} / deploy-{p} jobs<br/>gated on needs.detect.outputs.{p}<br/>own reusable workflow if shared"]
+```
 
 ### Release (`release.yml`)
 
@@ -202,7 +254,7 @@ gitGraph TB:
 
 1. Release staging1 (possible only while it was the latest build, or with manual runs re-enabled, see the top of `release.yml`). The prod tag `v1.0.1` goes on staging1's commit and image.
 2. `staging2` / `staging3` can no longer be released, because their base `v1.0.1` is not newer than prod. Their names are misleading: the code in them is **not** in `v1.0.1`.
-3. `refresh-staging` re-runs `deploy.yml`. The round is closed, so `plan` diffs HEAD against the prod tag, sees B + C, and builds `v1.0.2-staging1` (or `v1.1.0` if B/C has a `feat`) from HEAD.
+3. `refresh-staging` re-runs `deploy.yml`. The round is closed, so `detect` diffs HEAD against the prod tag, sees B + C, and builds `v1.0.2-staging1` (or `v1.1.0` if B/C has a `feat`) from HEAD.
 4. QA verifies `v1.0.2-staging1` and releases it as usual.
 
 `refresh-staging` adds no commit: it builds the same HEAD again, so the fix C commit carries both `v1.0.1-staging3` and `v1.0.2-staging1`. Before this fix, B + C stayed stuck until the next PR touched the app.
@@ -235,7 +287,7 @@ For a real team, turn self-review prevention on (research note B6 #2).
 | --- | --- | --- |
 | affected: one app | PR changing `packages/ui-kit` | CI builds user-portal + ui-kit only; staging tags only user-portal |
 | affected: both apps | PR changing `packages/shared-utils` | both apps get staging tags |
-| affected: none | PR changing `docs/` | `plan` outputs `[]`, no build |
+| affected: none | PR changing `docs/` | `detect` outputs nothing, every build/deploy job skipped |
 | bump | `fix:` then `feat:` PR after a release | `vX.Y.(Z+1)-staging1` then `vX.(Y+1).0-staging1` |
 | superseded run | merge 3 PRs quickly | middle run cancelled while pending; next run still includes its changes |
 | release race | start Release, merge a PR before approving | prod tag lands on the locked sha, not the new one |
