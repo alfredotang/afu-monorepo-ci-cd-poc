@@ -84,7 +84,7 @@ flowchart TD
 
 | File | Trigger | Does |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | PR to `main` | `quality-check`: unit tests of `tools/ci`, `nx affected -t build` vs PR base |
+| `.github/workflows/ci.yml` | PR to `main` | `quality-check`: unit tests of `tools/ci`, actionlint, workflow rules (`check-workflows.mjs`), bake HCL check, `nx affected -t build` vs PR base |
 | `.github/workflows/deploy.yml` | push `main`, `workflow_dispatch` | `detect` → `build-<project>` → `staging-deploy-<project>` |
 | `.github/workflows/_build-image.yml` | `workflow_call` | nx build + bake + push to GHCR; outputs image + digest. No environment |
 | `.github/workflows/_staging-deploy.yml` | `workflow_call` | `environment: staging`: push the staging tag with `TAG_PUSH_KEY`, GitOps (simulated) |
