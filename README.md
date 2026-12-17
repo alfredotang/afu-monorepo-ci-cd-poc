@@ -194,7 +194,7 @@ sequenceDiagram
 2. Pick the **app**. There is nothing to type: it releases the app's latest staging build. If that build is already in prod, `prepare` fails with `nothing to release`.
 3. Open the run, titled `Release <app>`. Once `prepare` finishes, the job waiting for approval is named `promote <app>/vX.Y.Z` with the actual version. The `prepare` summary shows the candidate: the staging tag, the commit, the image digest a link to the draft Release, and the app's changelog. Read it before approving.
 4. A `production` reviewer clicks **Review deployments**, ticks **production**, then chooses **Approve and deploy** or **Reject**. Reviewers get an email or GitHub notification.
-5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
+5. If approved, `promote` creates `app/vX.Y.Z` and publishes the Release, with `Approved by @reviewer · requested by @you` above the changelog. `refresh-staging` then re-runs Deploy staging. If rejected, `cleanup` deletes the draft.
 
 ### From the CLI
 
@@ -242,6 +242,7 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | Why doesn't the Release run title show the version? | A run's title is fixed when it starts, before `prepare` looks up the latest staging build. The version is in the job waiting for approval (`promote <app>/vX.Y.Z`) and the `prepare` summary. A two-workflow setup that put it in the title is kept in `.github-disabled/` | [.github-disabled/README.md](./.github-disabled/README.md) |
 | Can I type a version, or release an older staging build? | Not for now: typing it by hand picks the wrong build too easily, so Release always takes the latest staging build. The manual-input workflow is kept in `.github-disabled/release-manual.yml` for rollback | [.github-disabled/README.md](./.github-disabled/README.md) |
 | Release failed with `built before a workflow change` (or GH013 `without workflow scope`). Why? | GitHub refuses to tag a commit whose workflow files differ from `main`. A workflow change now rebuilds every app, so release the newer staging build; run Deploy staging if there is none yet | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
+| Where do I see who approved a release, and which app and version it was? | The Releases page: search the app name; each Release starts with `Approved by … · requested by …` and links to its run. **Deployments → production** on the repo home lists prod deploys in order, each linking to its Release. The Actions run list can't show it (title is fixed before the version is known) | [ci-cd-flow.md](./docs/ci-cd-flow.md#who-released-what) |
 | Which version is in prod right now? | The newest `<app>/vX.Y.Z` tag without `-staging`, or the Releases page | [How to release](#from-the-cli) |
 | Why did a release fail with HTTP 403? | `GITHUB_TOKEN` cannot create a release targeting a commit whose workflow files differ from `main`. Fixed: the draft is created without a target, and publishing attaches it to the tag `promote` pushed on the locked commit | [ci-cd-flow.md](./docs/ci-cd-flow.md#poc-results-2026-12-16) |
 
