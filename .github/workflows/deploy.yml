@@ -9,20 +9,24 @@ on:
 permissions: {}
 
 # One running + one pending; a newer push replaces the pending run.
-# Nothing is lost: plan diffs each app against its latest staging tag, not github.event.before.
+# Nothing is lost: detect diffs each project against its own latest tag, not github.event.before.
 concurrency:
   group: deploy-staging
   cancel-in-progress: false
 
 jobs:
-  plan:
+  # One job decides for every project (frontend-yorozuya's detect:affected). Each output is the
+  # version tag to build, or empty when the project is not affected (nx affected + FORCE_PATHS
+  # against the project's own tag, see tools/ci/release-plan.mjs).
+  detect:
     # Only main's code may run here; a dispatch on another branch skips every job.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
+      user-portal: ${{ steps.detect.outputs.user-portal }}
+      supervisor-portal: ${{ steps.detect.outputs.supervisor-portal }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,71 +37,58 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - id: plan
+      - id: detect
         run: |
-          MATRIX=$(node tools/ci/release-plan.mjs staging)
-          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          PLAN=$(node tools/ci/release-plan.mjs staging)
+          jq -r '.[] | "\(.app)=\(.tag)"' <<<"$PLAN" >> "$GITHUB_OUTPUT"
           {
-            echo "### Staging plan"
-            echo '```json'
-            echo "$MATRIX" | jq .
-            echo '```'
+            echo "### Affected projects"
+            jq -r 'if length == 0 then "none" else .[] | "- \(.app) → `\(.tag)`" end' <<<"$PLAN"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  build-staging:
-    needs: plan
-    if: needs.plan.outputs.matrix != '[]'
-    runs-on: ubuntu-latest
-    environment: staging
+  # Per project: build → staging-deploy. Each project picks its own way to build and ship;
+  # image apps share _build-image.yml + _staging-deploy.yml. A project built differently
+  # (e.g. a storybook to Pages, no version tag) adds its own jobs, gated on its detect output.
+  # A new project also needs: a detect output above, a FORCE_PATHS entry, a bake target.
+
+  build-user-portal:
+    needs: detect
+    if: needs.detect.outputs.user-portal != ''
     permissions:
       contents: read
-      packages: write # push image to GHCR
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Deploy key: the only actor the tag ruleset lets create <app>/v* tags (docs/environment-and-tag-protection.md).
-          ssh-key: ${{ secrets.TAG_PUSH_KEY }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - env:
-          APP: ${{ matrix.app }}
-        run: pnpm exec nx build "$APP"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Image definition lives in docker-bake.hcl; one target per app.
-      - id: push
-        env:
-          APP: ${{ matrix.app }}
-          TAG: ${{ matrix.tag }}
-        run: |
-          export VERSION="${TAG#*/}"
-          export REGISTRY="ghcr.io/${GITHUB_REPOSITORY,,}"
-          export SOURCE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          docker buildx bake "$APP" --push --metadata-file meta.json
-          echo "image=$REGISTRY/$APP" >> "$GITHUB_OUTPUT"
-          echo "digest=$(jq -r --arg t "$APP" '.[$t]["containerimage.digest"]' meta.json)" >> "$GITHUB_OUTPUT"
-      # Tag only after the image push succeeded, so a git tag always has an image behind it.
-      - env:
-          TAG: ${{ matrix.tag }}
-          IMAGE: ${{ steps.push.outputs.image }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          git tag "$TAG" "$GITHUB_SHA"
-          git push origin "refs/tags/$TAG"
-          {
-            echo "### $TAG"
-            echo "- image: \`$IMAGE@$DIGEST\`"
-            echo "- GitOps (simulated): apps/${TAG%%/*}-staging newTag=${TAG#*/}"
-          } >> "$GITHUB_STEP_SUMMARY"
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      project: user-portal
+      tag: ${{ needs.detect.outputs.user-portal }}
+
+  staging-deploy-user-portal:
+    needs: [detect, build-user-portal]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/_staging-deploy.yml
+    with:
+      tag: ${{ needs.detect.outputs.user-portal }}
+      image: ${{ needs.build-user-portal.outputs.image }}
+      digest: ${{ needs.build-user-portal.outputs.digest }}
+
+  build-supervisor-portal:
+    needs: detect
+    if: needs.detect.outputs.supervisor-portal != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      project: supervisor-portal
+      tag: ${{ needs.detect.outputs.supervisor-portal }}
+
+  staging-deploy-supervisor-portal:
+    needs: [detect, build-supervisor-portal]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/_staging-deploy.yml
+    with:
+      tag: ${{ needs.detect.outputs.supervisor-portal }}
+      image: ${{ needs.build-supervisor-portal.outputs.image }}
+      digest: ${{ needs.build-supervisor-portal.outputs.digest }}

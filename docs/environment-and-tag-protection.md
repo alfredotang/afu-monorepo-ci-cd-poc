@@ -30,7 +30,7 @@ flowchart LR
   pr["PR"] -->|"main-protect ruleset<br/>PR + quality-check (+ review)"| main["main"]
   main -->|"only main may deploy"| envS["environment: staging<br/>secret TAG_PUSH_KEY"]
   main -->|"only main may deploy<br/>+ required reviewer"| envP["environment: production<br/>secret TAG_PUSH_KEY"]
-  envS --> jobS["build-staging job"]
+  envS --> jobS["staging-deploy-{project} job"]
   envP --> jobP["promote job"]
   jobS -->|deploy key| tags["tag ruleset (*/v*)<br/>create / update / delete:<br/>bypass = deploy key only"]
   jobP -->|deploy key| tags
@@ -126,10 +126,10 @@ Both tagging jobs check out with the key, so `git push` goes over SSH as the dep
 
 | Job | Environment | Pushes |
 | --- | --- | --- |
-| `deploy.yml` → `build-staging` | `staging` | `<app>/vX.Y.Z-stagingN` after the image push |
+| `deploy.yml` → `staging-deploy-<project>` (`_staging-deploy.yml`) | `staging` | `<app>/vX.Y.Z-stagingN` after `build-<project>` pushed the image |
 | `release.yml` → `promote` | `production` | `<app>/vX.Y.Z` after approval |
 
-`plan` (deploy) and `prepare` (release) also check `github.ref == 'refs/heads/main'`, so a
+`detect` (deploy) and `prepare` (release) also check `github.ref == 'refs/heads/main'`, so a
 manual or API dispatch on another branch skips every job and runs no branch code. The
 environments' `main`-only policy already blocked the key there; the guard also stops `prepare`
 from running branch code with `contents: write`.

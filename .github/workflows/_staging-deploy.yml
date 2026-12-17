@@ -1,0 +1,43 @@
+name: staging deploy (reusable)
+
+# Staging deploy for a versioned image: push the <project>/vX.Y.Z-stagingN tag, then hand the
+# image to GitOps (simulated). Runs only after the build pushed the image, so a version tag always
+# has an image behind it. The staging environment holds TAG_PUSH_KEY, the only actor the tag
+# ruleset accepts (docs/environment-and-tag-protection.md).
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+      digest:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ssh-key: ${{ secrets.TAG_PUSH_KEY }}
+      - env:
+          TAG: ${{ inputs.tag }}
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          {
+            echo "### $TAG"
+            echo "- image: \`$IMAGE@$DIGEST\`"
+            echo "- GitOps (simulated): apps/${TAG%%/*}-staging newTag=${TAG#*/}"
+          } >> "$GITHUB_STEP_SUMMARY"
