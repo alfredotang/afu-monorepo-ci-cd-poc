@@ -4,7 +4,7 @@ name: Release
 # the promote job name and the prepare summary show it.
 # The earlier two-workflow setup (version in the title, manual version input) is kept in
 # .github-disabled/ for rollback; see .github-disabled/README.md.
-run-name: Release ${{ inputs.app }} (latest staging)
+run-name: Release ${{ inputs.app }}
 
 on:
   workflow_dispatch:
