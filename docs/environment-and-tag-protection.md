@@ -63,7 +63,7 @@ UI: **Settings → Deploy keys → Add deploy key**. Tick *Allow write access*.
 
 | Setting | `staging` | `production` |
 | --- | --- | --- |
-| Required reviewers | — | lead + 1 senior engineer / QA (this POC: repo owner; add players as needed) |
+| Required reviewers | — | lead + 1 senior engineer / QA (this POC: `@alfredotang`, `@fred-gmi`; add players as needed) |
 | Prevent self-review | — | **on** with a team (off in this POC) |
 | Wait timer | — | 0 |
 | Allow administrators to bypass | either | **off**, so admins also go through Review deployments (this POC: on, see note) |

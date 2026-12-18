@@ -311,7 +311,7 @@ The repo is squash-merge only with PR title as commit message, so one PR = one c
 | Ruleset `main` | PR required, required check `quality-check`, no force push / deletion |
 | Ruleset tags `*/v*` | create / update / delete only by deploy key `ci-tag-pusher` |
 | Environment `staging` | branch `main` only, secret `TAG_PUSH_KEY` |
-| Environment `production` | required reviewer (repo owner), branch `main` only, secret `TAG_PUSH_KEY` |
+| Environment `production` | required reviewers `@alfredotang`, `@fred-gmi`, branch `main` only, secret `TAG_PUSH_KEY` |
 
 Details: [repo-settings.md](./repo-settings.md), [environment-and-tag-protection.md](./environment-and-tag-protection.md).
 

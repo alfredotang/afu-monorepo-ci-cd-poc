@@ -12,7 +12,7 @@ A proof of concept of a trunk-based CI/CD flow for an Nx monorepo on GitHub:
 >
 > - **Merging PRs:** anyone with write access can merge. PRs need the `quality-check` CI to pass, but **no review**.
 > - **Running a release:** anyone with write access can start one.
-> - **Going to prod:** still needs **approval** from a reviewer of the `production` environment. That is currently the repo owner; ask to be added (up to 6 people).
+> - **Going to prod:** still needs **approval** from a reviewer of the `production` environment. Currently `@alfredotang` and `@fred-gmi`; ask the owner to be added (up to 6 people).
 > - **Write access:** ask the repo owner to add you as a collaborator.
 >
 > Tag protection stays on: only CI can create version tags.
@@ -224,7 +224,7 @@ The candidate is locked **before** approval. A merge that lands while the releas
 | If someone triggers Deploy staging by hand, does it create a tag? | Only for code already on `main`. On another branch nothing runs. On `main` it tags nothing unless an app has unbuilt changes, and those came in through a merged PR. Note that a PR needs no review right now (playground mode), so "through a PR" is not "reviewed" | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#4-workflows-use-the-key) |
 | Can someone push a tag by hand and break versioning? | No. The `*/v*` tag ruleset rejects create, update and delete from everyone, admins included, except the CI deploy key | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#3-tag-ruleset) |
 | Who can merge and release right now? | Playground mode: anyone with write access can merge (only `quality-check` required) and start a release. Promoting to prod still needs a `production` reviewer to approve | [repo-settings.md](./docs/repo-settings.md#playground-mode) |
-| How do I become a release approver? | The owner adds you under Settings → Environments → production → Required reviewers. It takes up to 6 people, and any one approval is enough | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
+| How do I become a release approver? Who can approve now? | Now: `@alfredotang`, `@fred-gmi`. The owner adds you under Settings → Environments → production → Required reviewers (you need repo access first). It takes up to 6 people, and any one approval is enough | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
 | How are the `staging` / `production` environments set up? | Both allow `main` only and hold the tag key. `production` also needs a reviewer | [environment-and-tag-protection.md](./docs/environment-and-tag-protection.md#2-environments) |
 | Why can I merge my own PR without a review? | Playground mode: `main` requires a PR and `quality-check`, but 0 approvals | [repo-settings.md](./docs/repo-settings.md#why-can-the-author-merge-their-own-pr) |
 | Where do I allow merge commits or rebase instead of squash? | Both in Settings → General and in the `main-protect` ruleset. It changes how versions are computed | [repo-settings.md](./docs/repo-settings.md#merge-methods) |
