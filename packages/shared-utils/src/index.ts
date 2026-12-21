@@ -1,1 +1,1 @@
-export const formatVersion = (app: string, version: string): string => `${app} v${version.trim().replace(/^v/, "")}`;
+export const formatVersion = (app: string, version: string): string => `${app.trim()} v${version.trim().replace(/^v/, "")}`;
