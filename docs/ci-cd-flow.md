@@ -5,7 +5,7 @@ POC of the flow proposed in the research note
 
 - One long-lived branch: `main`. No `dev` / `staging` branches.
 - Merge to `main` → affected apps build once → staging.
-- Prod = an approved staging image, promoted **by digest**, never rebuilt.
+- Prod = an approved staging image, promoted **by digest**, never rebuilt or re-resolved.
 - Each app has its own semver tags.
 
 | Real setup (research note) | This POC |
