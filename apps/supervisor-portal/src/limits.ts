@@ -1,1 +1,1 @@
-export const limits = { pageSize: 50, maxExport: 1000 } as const;
+export const limits = { pageSize: 50, maxExport: 500 } as const;
