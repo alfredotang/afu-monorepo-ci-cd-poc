@@ -1,1 +1,1 @@
-export const routes = ['/', '/profile', '/settings'] as const;
+export const routes = ['/', '/profile', '/settings', '/notifications'] as const;
