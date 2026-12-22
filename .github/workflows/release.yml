@@ -29,6 +29,7 @@ jobs:
     permissions:
       contents: write # create draft release
       packages: read
+      actions: read # list the production reviewers in the summary
     outputs:
       base: ${{ steps.pick.outputs.base }}
       sha: ${{ steps.pick.outputs.sha }}
@@ -57,6 +58,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PLAN=$(node tools/ci/release-plan.mjs prepare "$APP")
+          if NOTHING=$(jq -re '.nothing // empty' <<<"$PLAN"); then
+            # base stays empty, so promote and cleanup are skipped and the run ends green.
+            echo "::notice::$NOTHING"
+            {
+              echo "### Nothing to release for $APP"
+              echo "$NOTHING. Merge a change to $APP, or wait for a running Deploy staging, then run Release again."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           BASE=$(jq -r .base <<<"$PLAN"); STG=$(jq -r .stagingTag <<<"$PLAN")
           SHA=$(jq -r .sha <<<"$PLAN"); PREV=$(jq -r .prev <<<"$PLAN")
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/$APP"
@@ -84,6 +94,8 @@ jobs:
             echo "- image: \`$IMAGE@$DIGEST\`"
             echo "- previous prod: ${PREV:-none}"
             echo "- requested by: @$REQUESTED_BY"
+            echo "- can approve: $(gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+              --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[].reviewer | "@" + (.login // .slug)] | join(", ")')"
             echo "- draft: $(gh release view "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --json url -q .url)"
             echo
             cat notes.md
@@ -91,8 +103,10 @@ jobs:
 
   # The approval gate sits on the job that holds prod permissions, not on a separate empty job.
   promote:
+    # GitHub does not evaluate a skipped job's name, so a skipped promote shows this template as is.
     name: promote ${{ inputs.app }}/${{ needs.prepare.outputs.base }}
     needs: prepare
+    if: needs.prepare.outputs.base != ''
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -124,6 +138,12 @@ jobs:
           # Same check as prepare, again: a workflow change may have merged while waiting for approval,
           # and GitHub would then refuse the tag after the image was already tagged.
           # origin/main, not HEAD: HEAD is main as it was at dispatch; checkout fetched current main.
+          # "Re-run failed jobs" after a reject reuses prepare's outputs, but cleanup already deleted
+          # the draft: stop before tagging anything. Use "Re-run all jobs" or start a new Release.
+          if [ "$(gh release view "$APP/$BASE" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null)" != true ]; then
+            echo "::error::draft release $APP/$BASE is gone (rejected before?). Start a new Release instead of re-running failed jobs."
+            exit 1
+          fi
           if ! git diff --quiet "$SHA" origin/main -- .github/workflows; then
             echo "::error::$APP/$BASE was built before a workflow change; GitHub refuses to tag it. Run Deploy staging, then release the new build."
             exit 1
@@ -158,11 +178,27 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main
+        run: |
+          SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main
+          # Wait for that Deploy staging: a Release of this app queued behind this run (same
+          # concurrency group) then plans against the new staging build, not "nothing to release".
+          # shortcut: picks the first dispatched run since SINCE, so a dispatch by someone else in the
+          # same seconds may be watched instead; both build the same main, so that is fine.
+          for _ in $(seq 30); do
+            ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml --event workflow_dispatch \
+              --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$SINCE\")] | last | .databaseId // empty")
+            [ -n "$ID" ] && break
+            sleep 5
+          done
+          [ -n "$ID" ] || { echo "::warning::could not find the dispatched Deploy staging run"; exit 0; }
+          echo "waiting for $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$ID"
+          # No --exit-status: a failed staging build must not turn a finished prod release red.
+          gh run watch "$ID" --repo "$GITHUB_REPOSITORY" --interval 15 > /dev/null
 
   cleanup:
     needs: [prepare, promote]
-    if: always() && needs.prepare.result == 'success' && needs.promote.result != 'success'
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.base != '' && needs.promote.result != 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
