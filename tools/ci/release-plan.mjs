@@ -163,7 +163,8 @@ const planPrepare = (app, version, n) => {
   if (!stg) throw new Error(`no staging tag for ${app}: ${version || '(latest)'}${n ? `-staging${n}` : ''}`);
   const sha = git('rev-list', '-n', '1', stg.tag); // fails if the tag does not exist
   const prod = latestProd(app);
-  if (prod && cmp(stg.base, prod.base) <= 0) throw new Error(`nothing to release: ${stg.tag} is not newer than prod ${prod.tag}`);
+  // Not an error: the run ends green with a notice instead of a red X that looks broken.
+  if (prod && cmp(stg.base, prod.base) <= 0) return { nothing: `nothing to release: ${stg.tag} is not newer than prod ${prod.tag}` };
   // Fail before anything is pushed: promote could tag the image but not the commit.
   if (changed(sha, [WORKFLOWS]))
     throw new Error(`${stg.tag} was built before a workflow change, so GitHub refuses to tag it. Run Deploy staging to get a new build, then release that`);

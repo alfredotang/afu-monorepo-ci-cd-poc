@@ -192,6 +192,19 @@ sequenceDiagram
 The candidate is locked **before** approval, so merges that land while waiting for a reviewer
 never ride along to prod (research note C7).
 
+#### After you start a release
+
+| Situation | What happens |
+| --- | --- |
+| Who can approve | The `prepare` summary lists the `production` reviewers |
+| Approved / rejected | GitHub notifies the person who started the run only when it **fails** (default). A reject fails the run, so you hear about it; an approval doesn't. Turn off "Only notify for failed workflows" under Settings → Notifications → Actions to hear about both |
+| Latest build already in prod | `prepare` ends green with a `nothing to release` notice; `promote` and `cleanup` are skipped |
+| Another Release of the same app is running | The new one queues (`release-<app>`, no cancel). `refresh-staging` waits for the Deploy staging it starts, so the queued one sees the new build |
+| Newer build appeared while waiting for approval | The candidate stays locked. Reject, then run Release again |
+| Rejected | Red X: GitHub marks rejected deployments as failed. `cleanup` deletes the draft. Skipped jobs show their name template unevaluated |
+| Re-run a rejected run | **Re-run all jobs** (new `prepare`) or a new Release. **Re-run failed jobs** reuses the old outputs without a draft, so `promote` stops before tagging |
+| Same version promoted twice | Can't: runs of one app are serialized and `prepare` refuses a version that is already prod. If the tag push fails after the image tag, the next Release overwrites `:vX.Y.Z`, then tags |
+
 #### Someone merges while a release is running
 
 Deploy staging and Release use different concurrency groups, so the merge's staging build runs

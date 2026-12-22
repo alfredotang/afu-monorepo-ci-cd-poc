@@ -69,6 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PLAN=$(node tools/ci/release-plan.mjs prepare "$APP" "$VERSION" "$STAGING_N")
+          if jq -e .nothing <<<"$PLAN" >/dev/null; then echo "::error::$(jq -r .nothing <<<"$PLAN")"; exit 1; fi
           BASE=$(jq -r .base <<<"$PLAN"); STG=$(jq -r .stagingTag <<<"$PLAN")
           SHA=$(jq -r .sha <<<"$PLAN"); PREV=$(jq -r .prev <<<"$PLAN")
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/$APP"
